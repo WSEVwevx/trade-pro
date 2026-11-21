@@ -1,0 +1,40 @@
+{
+  "name": "trade-pro",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Trade Pro — NQ / ES futures trading workstation",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "server": "tsx watch --clear-screen=false server/index.ts",
+    "web": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "start": "tsx server/index.ts",
+    "set-password": "tsx scripts/set-password.ts",
+    "deploy:pack": "npm run build && node scripts/pack-deploy.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsx": "^4.23.15",
+    "ws": "^8.23.0",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.3.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
