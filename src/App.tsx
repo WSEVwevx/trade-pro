@@ -186,16 +186,30 @@ function StatusBar() {
 
 function Login() {
   const [pw, setPw] = useState('');
+  const [code, setCode] = useState('');
+  const [needCode, setNeedCode] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [hasPasskey, setHasPasskey] = useState(false);
+  useEffect(() => { fetch('/api/auth').then((r) => r.json()).then((j: { passkeys?: boolean }) => setHasPasskey(j.passkeys === true && !!window.PublicKeyCredential)).catch(() => undefined); }, []);
+  const submit = async () => {
+    setBusy(true);
+    const r = await feed.login(pw, needCode ? code : undefined);
+    setBusy(false); setErr(r.error);
+    if (r.need === 'totp') { setNeedCode(true); setCode(''); } else if (!r.error) { setPw(''); setCode(''); }
+  };
+  const passkey = async () => { setBusy(true); setErr(await feed.passkeyLogin()); setBusy(false); };
   return (
     <div className="login">
-      <form onSubmit={async (e) => { e.preventDefault(); setBusy(true); setErr(await feed.login(pw)); setBusy(false); setPw(''); }}>
+      <form onSubmit={(e) => { e.preventDefault(); void submit(); }} aria-label="Sign in to Trade Pro">
         <div className="brand" style={{ padding: 0, width: 'auto' }}><Logo /><span>TRADE PRO</span></div>
-        <div className="muted">This gateway is password protected.</div>
-        <input className="input" type="password" autoFocus autoComplete="current-password" placeholder="Gateway password" value={pw} onChange={(e) => setPw(e.target.value)} style={{ height: 30, userSelect: 'text' }} />
-        {err && <div className="banner bad">{err}</div>}
-        <button className="btn on" style={{ height: 30, justifyContent: 'center' }} disabled={busy || !pw}>{busy ? 'Signing in…' : 'Sign in'}</button>
+        <div className="muted">{needCode ? 'Enter the 6-digit code from your authenticator app, or a recovery code.' : 'This gateway is password protected.'}</div>
+        {!needCode && <input className="input" type="password" autoFocus autoComplete="current-password" aria-label="Gateway password" placeholder="Gateway password" value={pw} onChange={(e) => setPw(e.target.value)} style={{ height: 30, userSelect: 'text' }} />}
+        {needCode && <input className="input mono" autoFocus inputMode="text" autoComplete="one-time-code" aria-label="Authenticator code or recovery code" placeholder="123456 or abcd-efgh-jkmn" value={code} onChange={(e) => setCode(e.target.value)} style={{ height: 30, userSelect: 'text', letterSpacing: 2 }} />}
+        {err && <div className="banner bad" role="alert">{err}</div>}
+        <button className="btn on" style={{ height: 30, justifyContent: 'center' }} disabled={busy || !pw || (needCode && code.trim().length < 6)}>{busy ? 'Signing in…' : needCode ? 'Verify' : 'Sign in'}</button>
+        {needCode && <button type="button" className="btn" style={{ height: 30, justifyContent: 'center' }} onClick={() => { setNeedCode(false); setPw(''); setErr(null); }}>Back</button>}
+        {hasPasskey && !needCode && <button type="button" className="btn" style={{ height: 30, justifyContent: 'center' }} disabled={busy} onClick={() => void passkey()}>Sign in with a passkey</button>}
       </form>
     </div>
   );

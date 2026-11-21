@@ -15,12 +15,16 @@
     "set-password": "tsx scripts/set-password.ts",
     "deploy:pack": "npm run build && node scripts/pack-deploy.mjs",
     "ops": "tsx scripts/ops.ts",
-    "backup:pull": "tsx scripts/ops.ts pull"
+    "backup:pull": "tsx scripts/ops.ts pull",
+    "security-check": "tsx scripts/security-check.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@simplewebauthn/browser": "^14.0.0",
+    "@simplewebauthn/server": "^14.1.0",
     "age-encryption": "^0.3.1",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tsx": "^4.23.15",
@@ -29,6 +33,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.18.2",

@@ -23,7 +23,10 @@ import type { GuardEnv } from '../shared/guard';
 import { CoachService } from './coach';
 import type { CoachKind } from '../shared/coach/schema';
 import { tradingDate } from '../shared/journal/spec';
-import { Auth } from './auth';
+import { Auth, sessionId } from './auth';
+import { AuditLog } from './security/audit';
+import { Passkeys } from './security/passkeys';
+import QRCode from 'qrcode';
 import { PUBLIC_MIN_PASSWORD, clientIp, exposureFrom } from '../shared/exposure';
 import { TradovateSession } from './tradovate/session';
 import { TradovateMarketData } from './tradovate/marketData';
@@ -54,6 +57,8 @@ function loadState(): Persisted {
 
 const state = loadState();
 const auth = new Auth(DATA, EXPOSURE.isPublic ? { locked: true, minLength: PUBLIC_MIN_PASSWORD } : {});
+const audit = new AuditLog(DATA);
+const passkeys = new Passkeys(auth);
 if (EXPOSURE.isPublic && !auth.required) {
   console.error('[trade-pro] Public mode needs a password before it will start. On the server run:  npm run set-password');
   process.exit(1);
@@ -64,7 +69,11 @@ const paperFlat = () => !state.paper.positions.some((p) => p.qty !== 0) && !stat
 // Real (delayed) prices are the default. Open paper exposure keeps whatever feed it was priced on.
 let feedId = state.feed && feeds[state.feed] && state.feed !== 'tradovate' ? state.feed : process.env.TRADEPRO_FEED && feeds[process.env.TRADEPRO_FEED] ? process.env.TRADEPRO_FEED : paperFlat() ? 'yahoo' : 'sim';
 const hub = new MarketHub(feeds[feedId](), DATA, state.sessions);
-const clients = new Map<WebSocket, { subs: Set<Sym>; alive: boolean; authed: boolean }>();
+const clients = new Map<WebSocket, { subs: Set<Sym>; alive: boolean; authed: boolean; ip: string; token: string | null }>();
+/** Close the live connections that belong to a session (sign-out, revoke, password change). */
+function dropSession(token: string | null, why: string) {
+  for (const [ws, c] of clients) if (token === null ? auth.required : c.token === token) { c.authed = false; ws.close(4401, why); }
+}
 let macro: Macro = { fetchedAt: 0, yields: null, news: [], events: [], errors: [] };
 let switching = false;
 
@@ -225,9 +234,12 @@ function greet(ws: WebSocket) {
 async function handle(ws: WebSocket, m: ClientMsg) {
   const c = clients.get(ws)!;
   if (!c.authed) {
-    if (m.type === 'auth' && auth.valid(m.token)) { c.authed = true; greet(ws); } else ws.close(4401, 'auth required');
+    if (m.type === 'auth' && auth.valid(m.token, c.ip)) { c.authed = true; c.token = typeof m.token === 'string' ? m.token : null; greet(ws); } else ws.close(4401, 'auth required');
     return;
   }
+  // A session can end while its socket is open (expiry, revoke): re-check before acting on anything.
+  if (auth.required && !auth.valid(c.token, c.ip)) { c.authed = false; ws.close(4401, 'session ended'); return; }
+  const act = (type: string, detail: Record<string, string | number | boolean | null>) => audit.add(type, c.ip, detail);
   const warn = async (p: { ok: boolean; reason?: string } | Promise<{ ok: boolean; reason?: string }>) => { const r = await p; if (!r.ok) send(ws, { type: 'notice', level: 'warn', text: r.reason ?? 'Request refused' }); accountsDirty = true; };
   switch (m.type) {
     case 'auth': return;
@@ -251,16 +263,17 @@ async function handle(ws: WebSocket, m: ClientMsg) {
         : delayed && m.order?.bracket && m.order.type === 'market' ? 'Prices on screen are delayed, so a bracket on a market entry would be placed at the wrong prices. Use a limit entry, or switch to Tradovate market data.'
         : null;
       const r = guard ? { ok: false, reason: guard } : !hub.ready ? { ok: false, reason: 'No market data' } : broker ? await broker.place(m.order) : { ok: false, reason: 'Unknown account' };
+      act('order.place', { account: String(m.order?.account ?? ''), real, symbol: String(m.order?.symbol ?? ''), side: Number(m.order?.side ?? 0), qty: Number(m.order?.qty ?? 0), type: String(m.order?.type ?? ''), ok: r.ok, reason: r.ok ? null : String((r as { reason?: string }).reason ?? '').slice(0, 120) });
       accountsDirty = true;
       return send(ws, { type: 'order.result', reqId: m.reqId, ...r });
     }
-    case 'order.cancel': { const b = ownerOf(String(m.id)); return warn(b ? b.cancel(String(m.id)) : { ok: false, reason: 'Order is not working' }); }
-    case 'order.cancelAll': return warn((brokerOf(m.account) ?? live).cancelAll(m.symbol && isSym(m.symbol) ? m.symbol : undefined));
-    case 'order.modify': { const b = ownerOf(String(m.id)); return warn(b ? b.modify(String(m.id), { limit: m.limit, stop: m.stop, qty: m.qty }) : { ok: false, reason: 'Order is not working' }); }
-    case 'position.close': return warn((brokerOf(m.account) ?? live).closePosition(m.symbol));
-    case 'position.reverse': return warn((brokerOf(m.account) ?? live).reversePosition(m.symbol));
-    case 'risk.set': return warn(paper.setRisk(m.settings));
-    case 'risk.unlock': paper.unlock(); for (const a of tv.accounts()) tv.unlock(a.id); return;
+    case 'order.cancel': { act('order.cancel', { id: String(m.id) }); const b = ownerOf(String(m.id)); return warn(b ? b.cancel(String(m.id)) : { ok: false, reason: 'Order is not working' }); }
+    case 'order.cancelAll': act('order.cancelAll', { account: String(m.account ?? ''), symbol: String(m.symbol ?? '') }); return warn((brokerOf(m.account) ?? live).cancelAll(m.symbol && isSym(m.symbol) ? m.symbol : undefined));
+    case 'order.modify': { act('order.modify', { id: String(m.id) }); const b = ownerOf(String(m.id)); return warn(b ? b.modify(String(m.id), { limit: m.limit, stop: m.stop, qty: m.qty }) : { ok: false, reason: 'Order is not working' }); }
+    case 'position.close': act('position.close', { account: String(m.account ?? ''), symbol: String(m.symbol ?? '') }); return warn((brokerOf(m.account) ?? live).closePosition(m.symbol));
+    case 'position.reverse': act('position.reverse', { account: String(m.account ?? ''), symbol: String(m.symbol ?? '') }); return warn((brokerOf(m.account) ?? live).reversePosition(m.symbol));
+    case 'risk.set': act('risk.set', {}); return warn(paper.setRisk(m.settings));
+    case 'risk.unlock': act('risk.unlock', {}); paper.unlock(); for (const a of tv.accounts()) tv.unlock(a.id); return;
     case 'sessions.set':
       if (!validSessionConfig(m.config)) return send(ws, { type: 'notice', level: 'warn', text: 'Invalid session configuration' });
       state.sessions = m.config; hub.sessions = m.config; saveSoon();
@@ -271,6 +284,22 @@ async function handle(ws: WebSocket, m: ClientMsg) {
 // ── HTTP: packaged client ────────────────────────────────────────────────────
 const DIST = path.join(ROOT, 'dist');
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon' };
+/**
+ * Security headers for the app page. Everything is served from this origin except the optional TradingView
+ * chart, which is TradingView's own page in a cross-origin frame (no third-party script runs in this page). Inline styles are allowed because the printable report (a sandboxed srcdoc
+ * frame) uses a <style> block; scripts are never inline. Screenshots are data: images; CSV/backup downloads use blob:.
+ */
+const PAGE_HEADERS: Record<string, string> = {
+  'content-security-policy': [
+    "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:", "font-src 'self' data:", "connect-src 'self'",
+    "frame-src https://*.tradingview.com https://*.tradingview-widget.com", "child-src https://*.tradingview.com https://*.tradingview-widget.com",
+    "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+  ].join('; '),
+  'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), publickey-credentials-get=(self), publickey-credentials-create=(self)',
+  'referrer-policy': 'no-referrer',
+  'cross-origin-opener-policy': 'same-origin',
+};
 async function serveStatic(url: string, res: ServerResponse) {
   if (!existsSync(path.join(DIST, 'index.html'))) return json(res, 200, { ok: true, note: 'Client not built. Run "npm run build", or use "npm run dev" and open http://localhost:5173.' });
   let rel: string;
@@ -279,7 +308,8 @@ async function serveStatic(url: string, res: ServerResponse) {
   if (!file.startsWith(DIST + path.sep) || !existsSync(file) || url === '/') file = path.join(DIST, 'index.html'); // SPA fallback; never serve outside dist
   try {
     const data = await fs.readFile(file);
-    res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream', 'cache-control': file.endsWith('index.html') ? 'no-store' : 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' });
+    const html = file.endsWith('index.html');
+    res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream', 'cache-control': html ? 'no-store' : 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', ...(html ? PAGE_HEADERS : {}) });
     res.end(data);
   } catch { json(res, 404, { ok: false }); }
 }
@@ -332,12 +362,14 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       try {
         await tv.connect(env, { username, password, cid: typeof b.cid === 'string' ? b.cid : undefined, sec: typeof b.sec === 'string' ? b.sec : undefined });
         state.tradovate = { env, username }; saveSoon(); // the password is never saved
+        audit.add('broker.connect', ipOf(req), { broker: 'tradovate', env });
         broadcast(accountsMsg()); broadcast(quotesMsg(Date.now()));
         return json(res, 200, { ok: true, accounts: tv.accounts().map((a) => String(a.name)) });
       } catch (e) { broadcast(quotesMsg(Date.now())); return json(res, 400, { ok: false, reason: (e as Error).message }); }
     }
     if (url === '/api/tradovate/disconnect' && req.method === 'POST') {
       tv.disconnect();
+      audit.add('broker.disconnect', ipOf(req), { broker: 'tradovate' });
       if (feedId === 'tradovate') void setFeed(null, 'yahoo', true);
       broadcast(accountsMsg()); broadcast(quotesMsg(Date.now()));
       return json(res, 200, { ok: true });
@@ -367,16 +399,19 @@ async function route(req: IncomingMessage, res: ServerResponse) {
         simulated: b.simulated === true, keepLikelyRecorded: b.keepLikelyRecorded === true,
         file: typeof b.file === 'string' ? b.file.slice(0, 120) : undefined,
       }, b.commit === true);
+      if (b.commit === true) audit.add('journal.import', ipOf(req), { file: typeof b.file === 'string' ? b.file.slice(0, 80) : null });
       return json(res, 200, { ok: true, ...r });
     }
     if (url === '/api/journal/restore') {
       const b = await body(req, 200_000_000);
       const mode = b.mode === 'merge' ? 'merge' : 'replace';
-      return json(res, 200, await journal.restore(b.backup, mode, b.commit === true));
+      const rr = await journal.restore(b.backup, mode, b.commit === true);
+      if (b.commit === true) audit.add('journal.restore', ipOf(req), { mode, ok: rr.ok, snapshot: rr.snapshot ?? null });
+      return json(res, 200, rr);
     }
     const b = await body(req, 6_000_000);
     const id = typeof b.id === 'string' ? b.id.slice(0, 80) : '';
-    if (url === '/api/journal/import/undo') return json(res, 200, await journal.undoImport(id));
+    if (url === '/api/journal/import/undo') { audit.add('journal.import.undo', ipOf(req), { id }); return json(res, 200, await journal.undoImport(id)); }
     if (url === '/api/journal/annotate') {
       const p = sanitizeAnnotation(b.patch);
       if (!id || !p) return json(res, 400, { ok: false, reason: 'Invalid annotation' });
@@ -433,6 +468,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
         claudeModel: typeof b.claudeModel === 'string' ? b.claudeModel.trim() : undefined,
         claudeKey: b.claudeKey === null || typeof b.claudeKey === 'string' ? (typeof b.claudeKey === 'string' ? b.claudeKey.trim() : null) : undefined,
       });
+      if (!why) audit.add('coach.settings', ipOf(req), { provider: typeof b.provider === 'string' ? b.provider : null, claudeKeyChanged: b.claudeKey !== undefined });
       return why ? json(res, 400, { ok: false, reason: why }) : json(res, 200, { ok: true, status: await coach.status(true) });
     }
     if (url === '/api/coach/run') {
@@ -448,21 +484,109 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     }
     return json(res, 404, { ok: false });
   }
-  if (url === '/api/auth' && req.method === 'GET') return json(res, 200, { required: auth.required, public: EXPOSURE.isPublic, minLength: auth.minLength });
-  if (url === '/api/login' && req.method === 'POST') { const r = auth.login((await body(req)).password, clientIp(req.socket.remoteAddress, req.headers['x-forwarded-for'], EXPOSURE.trustProxy)); return json(res, r.ok ? 200 : 401, r); }
-  if (url === '/api/password' && req.method === 'POST') {
-    const b = await body(req);
-    const r = auth.setPassword(b.current, b.next);
-    if (r.ok) for (const [ws, c] of clients) { if (auth.required) { c.authed = false; ws.close(4401, 'password changed'); } }
-    return json(res, r.ok ? 200 : 400, r);
-  }
-  if (url === '/api/health') return json(res, 200, EXPOSURE.isPublic && !auth.valid(bearer(req)) ? { ok: true } : { ok: true, feed: hub.provider.info(), clients: clients.size, rejectedTicks: hub.rejected });
+  if (url.startsWith('/api/security') || url.startsWith('/api/passkey') || url === '/api/login' || url === '/api/logout' || url === '/api/password' || url === '/api/auth') return securityRoute(url, req, res);
+  if (url === '/api/health') return json(res, 200, (EXPOSURE.isPublic || auth.required) && !auth.valid(bearer(req)) ? { ok: true } : { ok: true, feed: hub.provider.info(), clients: clients.size, rejectedTicks: hub.rejected });
   return serveStatic(url, res);
 }
+// ── Sign-in, sessions, two-factor, passkeys, audit log ─────────────────────
+const ipOf = (req: IncomingMessage) => clientIp(req.socket.remoteAddress, req.headers['x-forwarded-for'], EXPOSURE.trustProxy);
+/** Relying party for passkeys: the trusted host the page came from. WebAuthn needs a domain name (or localhost), not an IP. */
+function siteOf(req: IncomingMessage): { rpID: string; origin: string } | string {
+  const origin = String(req.headers.origin ?? '').toLowerCase();
+  if (!okOrigins.has(origin)) return 'Unknown origin';
+  const rpID = new URL(origin).hostname;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(rpID) || rpID.includes(':')) return 'Passkeys need a name, not an IP address — open Trade Pro at http://localhost:' + PORT + ' or at its web address';
+  return { rpID, origin };
+}
+async function securityRoute(url: string, req: IncomingMessage, res: ServerResponse) {
+  const ip = ipOf(req), ua = String(req.headers['user-agent'] ?? '').slice(0, 300);
+  if (url === '/api/auth' && req.method === 'GET') return json(res, 200, { required: auth.required, public: EXPOSURE.isPublic, minLength: auth.minLength, passkeys: auth.passkeys.length > 0 });
+  if (req.method !== 'POST' && url !== '/api/security') return json(res, 404, { ok: false });
+  if (url === '/api/login') {
+    const b = await body(req);
+    const r = auth.login(b.password, ip, { code: b.code, ua });
+    if (r.ok) audit.add('signin.ok', ip, { method: r.method ?? 'password', device: auth.session(r.token)?.device ?? '' });
+    else if (r.need && !b.code) audit.add('signin.password-ok-code-needed', ip);
+    else audit.add('signin.fail', ip, { reason: r.reason ?? '' });
+    return json(res, r.ok ? 200 : 401, r);
+  }
+  if (url === '/api/passkey/login/options') {
+    if (!auth.required || !auth.passkeys.length) return json(res, 400, { ok: false, reason: 'No passkeys are set up' });
+    if (auth.limited(ip)) return json(res, 429, { ok: false, reason: 'Too many attempts — wait a minute' });
+    const site = siteOf(req); if (typeof site === 'string') return json(res, 400, { ok: false, reason: site });
+    return json(res, 200, { ok: true, ...(await passkeys.loginOptions(site)) });
+  }
+  if (url === '/api/passkey/login/verify') {
+    if (auth.limited(ip)) return json(res, 429, { ok: false, reason: 'Too many attempts — wait a minute' });
+    const b = await body(req, 64_000);
+    const v = await passkeys.loginVerify(b.challengeId, b.response);
+    if (!v.ok) { auth.noteFail(ip); audit.add('signin.fail', ip, { method: 'passkey', reason: v.reason ?? '' }); return json(res, 401, v); }
+    const token = auth.issue('passkey', ip, ua);
+    audit.add('signin.ok', ip, { method: 'passkey', passkey: auth.passkeys.find((p) => p.id === v.credentialId)?.name ?? '', device: auth.session(token)?.device ?? '' });
+    return json(res, 200, { ok: true, token });
+  }
+  // Everything below needs a signed-in session (or no password at all, in local mode).
+  const token = bearer(req);
+  if (!auth.valid(token, ip)) return json(res, 401, { ok: false, reason: 'Sign in to Trade Pro first' });
+  const me = auth.session(token);
+  if (url === '/api/logout') { audit.add('signout', ip, { session: me?.id ?? null }); auth.logout(token); dropSession(token, 'signed out'); return json(res, 200, { ok: true }); }
+  if (url === '/api/password') {
+    const b = await body(req);
+    const r = auth.setPassword(b.current, b.next, ip, ua);
+    audit.add(r.ok ? (b.next === '' ? 'password.removed' : 'password.changed') : 'password.change-failed', ip);
+    if (r.ok) dropSession(null, 'password changed');
+    return json(res, r.ok ? 200 : 400, r);
+  }
+  if (url === '/api/security' && req.method === 'GET') {
+    const v = audit.verify();
+    return json(res, 200, {
+      ok: true, required: auth.required, public: EXPOSURE.isPublic,
+      sessions: auth.listSessions().map((s) => ({ ...s, current: s.id === me?.id })),
+      totp: auth.totpEnabled, recoveryLeft: auth.recoveryLeft,
+      passkeys: auth.passkeys.map((p) => ({ id: p.id, name: p.name, createdAt: p.createdAt, lastUsed: p.lastUsed, backedUp: p.backedUp })),
+      audit: { ok: v.ok, count: v.count, problem: v.problem, recent: audit.recent(60) },
+    });
+  }
+  if (!auth.required) return json(res, 400, { ok: false, reason: 'Set a password first — two-factor and passkeys add to a password, they do not replace having one' });
+  const b = await body(req, 64_000);
+  if (url === '/api/security/sessions/revoke') {
+    const id = typeof b.id === 'string' ? b.id : '';
+    const t = auth.revoke(id);
+    if (!t) return json(res, 404, { ok: false, reason: 'Session not found' });
+    audit.add('session.revoked', ip, { session: id, own: id === me?.id });
+    dropSession(t, 'signed out from another device');
+    return json(res, 200, { ok: true });
+  }
+  if (url === '/api/security/totp/begin') {
+    const t = auth.totpBegin();
+    return json(res, 200, { ok: true, secret: t.secret, uri: t.uri, qr: await QRCode.toString(t.uri, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#000000', light: '#ffffff' } }) });
+  }
+  if (url === '/api/security/totp/enable') { const r = auth.totpEnable(b.code); if (r.ok) audit.add('2fa.enabled', ip); return json(res, r.ok ? 200 : 400, r); }
+  if (url === '/api/security/totp/disable') { const r = auth.totpDisable(b.password, b.code); audit.add(r.ok ? '2fa.disabled' : '2fa.disable-failed', ip); return json(res, r.ok ? 200 : 400, r); }
+  if (url === '/api/security/recovery') { const r = auth.regenerateRecovery(b.password); if (r.ok) audit.add('2fa.recovery-regenerated', ip); return json(res, r.ok ? 200 : 400, r); }
+  if (url === '/api/passkey/register/options') {
+    const site = siteOf(req); if (typeof site === 'string') return json(res, 400, { ok: false, reason: site });
+    return json(res, 200, { ok: true, ...(await passkeys.registerOptions(site)) });
+  }
+  if (url === '/api/passkey/register/verify') {
+    const r = await passkeys.registerVerify(b.challengeId, b.response, b.name);
+    if (r.ok) audit.add('passkey.added', ip, { name: auth.passkeys.find((p) => p.id === r.id)?.name ?? '' });
+    return json(res, r.ok ? 200 : 400, r);
+  }
+  if (url === '/api/passkey/remove') {
+    if (!auth.checkPassword(b.password)) return json(res, 400, { ok: false, reason: 'Password is incorrect' });
+    const name = auth.passkeys.find((p) => p.id === b.id)?.name ?? '';
+    const ok = typeof b.id === 'string' && auth.removePasskey(b.id);
+    if (ok) audit.add('passkey.removed', ip, { name });
+    return json(res, ok ? 200 : 404, ok ? { ok } : { ok, reason: 'Passkey not found' });
+  }
+  return json(res, 404, { ok: false });
+}
+
 // Compression cuts the stream several-fold (repetitive JSON) — it matters on metered cloud bandwidth. Small frames are sent as-is.
 const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 8 * 1024 * 1024, perMessageDeflate: { threshold: 512, zlibDeflateOptions: { level: 6 }, serverNoContextTakeover: false }, verifyClient: ({ req }: { req: IncomingMessage }) => trusted(req) });
-wss.on('connection', (ws) => {
-  const c = { subs: new Set<Sym>(), alive: true, authed: !auth.required };
+wss.on('connection', (ws, req) => {
+  const c = { subs: new Set<Sym>(), alive: true, authed: !auth.required, ip: ipOf(req), token: null as string | null };
   clients.set(ws, c);
   if (c.authed) greet(ws); else setTimeout(() => { if (!c.authed) ws.close(4401, 'auth required'); }, 5000);
   ws.on('pong', () => { c.alive = true; });

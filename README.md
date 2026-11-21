@@ -151,6 +151,10 @@ src/         React client
 - Encrypted backups (`npm run ops`, [OPERATIONS.md](docs/OPERATIONS.md)) are tested end to end with a local
   folder as the store, including rebuilding a deleted data folder byte for byte. The Oracle Object Storage
   store is tested against a mock of its API only, and the systemd timers have not run on a server yet.
+- Security ([SECURITY.md](docs/SECURITY.md)): passkeys are tested against a software authenticator, not yet a real
+  phone or Windows Hello. The automated security check ran against a local gateway; its HTTPS, open-port and
+  HSTS checks only run once the server is on the internet. Sessions are in memory, so a gateway restart signs
+  everyone out. The audit log shows tampering but cannot stop someone with root on the server.
 - The Tradovate adapter is tested against a mock of Tradovate's API, not a real account. Paper results are hypothetical.
 - CSV import presets were built from the platforms' documented columns and tested on sample files, not on
   real exports from every platform version; unrecognised files can be mapped column by column.

@@ -140,7 +140,7 @@ $DOMAIN {
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
-		X-Frame-Options SAMEORIGIN
+		X-Frame-Options DENY
 		Referrer-Policy no-referrer
 		-Server
 	}
@@ -163,6 +163,27 @@ elif command -v iptables >/dev/null && iptables -S INPUT 2>/dev/null | grep -q -
   if command -v netfilter-persistent >/dev/null; then netfilter-persistent save >/dev/null 2>&1 || true
   else apt-get install -y -qq iptables-persistent >/dev/null && netfilter-persistent save >/dev/null 2>&1 || warn "Could not save the firewall rules; they reset on reboot."; fi
 fi
+
+# ── 8b. SSH hardening: keys only, and ban addresses that keep guessing ────────
+say "Hardening SSH (key-only sign-in, fail2ban)"
+apt-get install -y -qq fail2ban >/dev/null
+cat > /etc/fail2ban/jail.d/tradepro.local <<'EOF'
+[sshd]
+enabled = true
+maxretry = 5
+findtime = 10m
+bantime = 1h
+EOF
+systemctl enable fail2ban >/dev/null 2>&1; systemctl restart fail2ban
+# Only switch off password logins if this machine already has an authorized key (never lock you out).
+if compgen -G "/home/*/.ssh/authorized_keys" >/dev/null || [[ -s /root/.ssh/authorized_keys ]]; then
+  printf 'PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin prohibit-password
+' > /etc/ssh/sshd_config.d/10-tradepro.conf
+  if sshd -t 2>/dev/null; then systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true
+  else rm -f /etc/ssh/sshd_config.d/10-tradepro.conf; warn "SSH config test failed; left SSH settings unchanged."; fi
+else warn "No SSH key found for any user; password logins left as they were."; fi
 
 # ── 9. DuckDNS updater (optional) ─────────────────────────────────────────────
 if [[ -n "$DUCK" ]]; then

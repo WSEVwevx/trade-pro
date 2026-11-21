@@ -7,6 +7,7 @@ import { comboOf } from '../App';
 import { DEFAULT_HOTKEYS, DEFAULT_PREFS, useStore, type HotkeyAction, type Prefs } from '../state/store';
 import { uid } from '../chart/registry';
 import { Check, Field, LOCAL_TZ, Num, Seg, confirmDialog, money } from '../ui/bits';
+import { Security } from './Security';
 
 const TABS = [['look', 'Appearance'], ['trade', 'Trading & hotkeys'], ['risk', 'Risk'], ['sessions', 'Sessions'], ['data', 'Data & brokers'], ['sec', 'Security'], ['ws', 'Workspaces']] as const;
 const HK: [HotkeyAction, string, boolean][] = [['buyMarket', 'Buy at market', true], ['sellMarket', 'Sell at market', true], ['flatten', 'Flatten position', true], ['cancelAll', 'Cancel all orders', true], ['qtyUp', 'Quantity +1', true], ['qtyDown', 'Quantity −1', true],
@@ -202,41 +203,6 @@ function TradovateCard() {
             <br /><b>Prop-firm accounts:</b> your firm decides whether outside software may trade the account. Many block API access or prohibit third-party platforms — check your firm’s rules before trading here, since a violation can cost you the account.
           </div>
         </>}
-      </div>
-    </div>
-  );
-}
-
-function Security() {
-  const f = useFeed();
-  const [cur, setCur] = useState('');
-  const [next, setNext] = useState('');
-  const [again, setAgain] = useState('');
-  const [msg, setMsg] = useState<string | null>(null);
-  const [has, setHas] = useState<boolean | null>(null);
-  const [pub, setPub] = useState(false);
-  const [min, setMin] = useState(8);
-  useEffect(() => { fetch('/api/auth').then((r) => r.json()).then((j: { required: boolean; public?: boolean; minLength?: number }) => { setHas(j.required); setPub(j.public === true); setMin(j.minLength ?? 8); }).catch(() => setHas(null)); }, [f.status]);
-  const submit = async (remove: boolean) => {
-    if (!remove && next !== again) return setMsg('New passwords do not match');
-    const err = await feed.setPassword(cur, remove ? '' : next);
-    setMsg(err ?? (remove ? 'Password removed' : 'Password saved — this browser stays signed in'));
-    if (!err) { setCur(''); setNext(''); setAgain(''); setHas(!remove); }
-  };
-  const pw = (v: string, set: (x: string) => void, ph: string, ac: string) => <input className="input" type="password" autoComplete={ac} placeholder={ph} value={v} onChange={(e) => set(e.target.value)} style={{ userSelect: 'text' }} />;
-  return (
-    <div className="col" style={{ gap: 12, maxWidth: 420 }}>
-      {pub ? <div className="banner info">This Trade Pro is reachable on the internet over HTTPS, so a password is always required and cannot be removed here. Forgot it? Reset it on the server with <span className="mono">npm run set-password</span>. Sessions expire after 12 hours; repeated wrong passwords are slowed down.</div>
-      : <div className="banner info">The gateway only listens on this computer (127.0.0.1). A password adds a sign-in screen and is required before any data or order command is accepted. It is stored as a salted scrypt hash in <span className="mono">data/auth.json</span>; sessions expire after 12 hours.</div>}
-      <div className="kv"><span>Status</span><span>{has == null ? '—' : has ? 'Password required' : 'No password set'}</span></div>
-      {has && <Field label="Current password">{pw(cur, setCur, '', 'current-password')}</Field>}
-      <Field label={`New password (${min}+ characters)`}>{pw(next, setNext, '', 'new-password')}</Field>
-      <Field label="Repeat new password">{pw(again, setAgain, '', 'new-password')}</Field>
-      {msg && <div className="banner warn">{msg}</div>}
-      <div className="row">
-        <button className="btn on" disabled={next.length < min || (has === true && !cur)} onClick={() => submit(false)}>{has ? 'Change password' : 'Set password'}</button>
-        {has && !pub && <button className="btn danger" disabled={!cur} onClick={() => submit(true)}>Remove password</button>}
-        {has && <button className="btn" onClick={() => feed.signOut()}>Sign out</button>}
       </div>
     </div>
   );
