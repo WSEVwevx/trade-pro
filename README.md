@@ -155,6 +155,13 @@ src/         React client
   phone or Windows Hello. The automated security check ran against a local gateway; its HTTPS, open-port and
   HSTS checks only run once the server is on the internet. Sessions are in memory, so a gateway restart signs
   everyone out. The audit log shows tampering but cannot stop someone with root on the server.
+- Self-healing and monitoring ([OPERATIONS.md](docs/OPERATIONS.md)) were tested on this PC:
+  - The feed watchdog (3 restarts, then 1 alert, then recovery) is tested with a stalled fake feed.
+  - The probe's give-up and peer-down alerts were tested against dead ports.
+  - All 10 alerts were delivered to a local stand-in for ntfy.
+  - Not yet run on a real server: the systemd restart limits, the root probe timer, the hourly GitHub
+    check, starting a stopped Oracle VM, and alerts reaching a real phone. The OCI policy has not been
+    tried on a real tenancy.
 - The Tradovate adapter is tested against a mock of Tradovate's API, not a real account. Paper results are hypothetical.
 - CSV import presets were built from the platforms' documented columns and tested on sample files, not on
   real exports from every platform version; unrecognised files can be mapped column by column.

@@ -29,6 +29,8 @@ export interface MarketDataProvider {
   info(): ProviderInfo;
   backfill(now: number, resume: Partial<Record<Sym, ResumePoint>>): Promise<Record<Sym, Backfill>>;
   start(sink: MarketDataSink): void;
+  /** Time of the last successful contact with the source (ms), for the watchdog; absent = judged by data received. */
+  heartbeat?(): number;
   stop(): void;
 }
 

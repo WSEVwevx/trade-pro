@@ -68,7 +68,7 @@ chain. The offsite backups (Phase 4) and the planned off-server copy of the log 
 
 ## Latest automated check
 
-### Security check — http://localhost:8792 — 2026-11-21 16:09 UTC
+### Security check — http://localhost:8793 — 2026-11-21 16:32 UTC
 
 | Area | Check | Result | Observed |
 | --- | --- | --- | --- |
@@ -81,9 +81,10 @@ chain. The offsite backups (Phase 4) and the planned off-server copy of the log 
 | Headers | X-Content-Type-Options: nosniff | PASS | nosniff |
 | Headers | Referrer-Policy: no-referrer | PASS | no-referrer |
 | Headers | Permissions-Policy blocks camera/mic/location | PASS | set |
-| Access | 14 protected endpoints refuse anonymous requests | PASS | 14/14 |
-| Access | …and refuse a forged session token | PASS | 14/14 |
+| Access | 15 protected endpoints refuse anonymous requests | PASS | 15/15 |
+| Access | …and refuse a forged session token | PASS | 15/15 |
 | Access | Health check reveals nothing to strangers | PASS | {"ok":true} |
+| Access | Public status shows only whitelisted fields | PASS | backup,cert,deploy,feed,generatedAt,overall,problems,respons |
 | Origin | Another website is refused (CSRF) | PASS | 403 |
 | Origin | Form posts (no JSON) are refused | PASS | 415 |
 | Origin | Unknown Host header refused (DNS rebinding) | PASS | 403 |
@@ -97,9 +98,9 @@ chain. The offsite backups (Phase 4) and the planned off-server copy of the log 
 | Ports | Open ports | not tested | skipped for localhost (the gateway binds to 127.0.0.1 only) |
 | Sign-in | Guessing is slowed: 6th+ wrong password in a minute refused | PASS | 3 of 7 refused as too many (this address is now locked out for 1 minute) |
 
-22 passed, 0 failed, 2 not tested.
+23 passed, 0 failed, 2 not tested.
 
-*Local run against a test gateway with a password and two-factor on. The HTTPS, HSTS, certificate,
+*Local run against a test gateway with a password set (Phase 6: adds the admin metrics endpoint and the public status whitelist). The HTTPS, HSTS, certificate,
 old-TLS and open-port checks only run against the real server, and will be added here after Phase 1.*
 
 ## Known risks (honest list)

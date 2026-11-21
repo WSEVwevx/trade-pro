@@ -43,7 +43,7 @@ async function auth() {
   const probes: [string, string][] = [
     ['GET', '/api/journal'], ['GET', '/api/journal/backup'], ['POST', '/api/journal/restore'], ['POST', '/api/journal/import'], ['POST', '/api/journal/annotate'],
     ['GET', '/api/tradovate'], ['POST', '/api/tradovate/connect'], ['GET', '/api/coach/status'], ['POST', '/api/coach/settings'],
-    ['GET', '/api/security'], ['POST', '/api/security/sessions/revoke'], ['POST', '/api/security/totp/begin'], ['POST', '/api/passkey/register/options'], ['POST', '/api/logout'],
+    ['GET', '/api/security'], ['POST', '/api/security/sessions/revoke'], ['POST', '/api/security/totp/begin'], ['POST', '/api/passkey/register/options'], ['POST', '/api/logout'], ['GET', '/api/admin'],
   ];
   const a = await (await req('/api/auth')).json() as { required: boolean };
   if (!a.required) { add('Access', 'A password is set', null, 'no password — local-only mode, access checks skipped'); return; }
@@ -60,6 +60,11 @@ async function auth() {
   add('Access', `…and refuse a forged session token`, forgedRefused === probes.length, `${forgedRefused}/${probes.length}`);
   const h = await (await req('/api/health')).json() as Record<string, unknown>;
   add('Access', 'Health check reveals nothing to strangers', Object.keys(h).length === 1, JSON.stringify(h).slice(0, 60));
+  const st = await req('/api/status');
+  const body = st.ok ? await st.text() : '';
+  const keys = st.ok ? Object.keys(JSON.parse(body) as object).sort().join(',') : '';
+  const expected = 'backup,cert,deploy,feed,generatedAt,overall,problems,responseMs,server';
+  add('Access', 'Public status shows only whitelisted fields', st.ok && keys === expected && !/clients|"ip"|account|journal|token/i.test(body), st.ok ? keys.slice(0, 60) : `HTTP ${st.status}`);
 }
 
 async function origins() {

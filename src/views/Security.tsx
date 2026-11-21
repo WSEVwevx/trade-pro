@@ -15,7 +15,7 @@ const when = (t: number | null) => (t ? new Date(t).toLocaleString(undefined, { 
 const METHOD: Record<string, string> = { password: 'Password', 'password+totp': 'Password + code', recovery: 'Recovery code', passkey: 'Passkey', setup: 'Password set' };
 const pw = (v: string, set: (x: string) => void, label: string, ac = 'current-password') => <input className="input" type="password" autoComplete={ac} aria-label={label} placeholder={label} value={v} onChange={(e) => set(e.target.value)} style={{ userSelect: 'text' }} />;
 const Section = ({ title, children, note }: { title: string; note?: string; children: React.ReactNode }) => (
-  <section className="col" style={{ gap: 8, paddingTop: 14, borderTop: '1px solid var(--line)' }} aria-label={title}>
+  <section className="col" style={{ gap: 8, paddingTop: 14, borderTop: '1px solid var(--border)' }} aria-label={title}>
     <div className="row"><h3 style={{ margin: 0, fontSize: 13 }}>{title}</h3>{note && <span className="src" style={{ marginLeft: 8 }}>{note}</span>}</div>
     {children}
   </section>

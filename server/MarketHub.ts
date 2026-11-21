@@ -25,6 +25,9 @@ export class MarketHub implements MarketDataSink {
   rejected = 0;
   ready = false;
   error = '';
+  /** Watchdog inputs: when the current provider was (re)started and when it last delivered anything. */
+  startedAt = Date.now();
+  lastData = 0;
 
   constructor(public provider: MarketDataProvider, private dataDir: string, public sessions: SessionConfig) {
     for (const s of SYMBOLS) this.stores[s] = blank();
@@ -33,7 +36,7 @@ export class MarketHub implements MarketDataSink {
   private file(name: string) { return path.join(this.dataDir, `history-${this.provider.id}-${name}.json`); }
 
   async init(): Promise<void> {
-    this.ready = false; this.error = '';
+    this.ready = false; this.error = ''; this.startedAt = Date.now(); this.lastData = 0;
     for (const s of SYMBOLS) this.stores[s] = blank();
     const now = Date.now();
     const resume: Partial<Record<Sym, ResumePoint>> = {};
@@ -74,6 +77,9 @@ export class MarketHub implements MarketDataSink {
     this.provider.start(this);
   }
 
+  /** Last sign of life from the provider: its own heartbeat if it has one, else the last data received. */
+  alive(): number { return Math.max(this.lastData, this.provider.heartbeat?.() ?? 0); }
+
   async use(provider: MarketDataProvider): Promise<void> {
     this.provider.stop();
     this.provider = provider;
@@ -82,6 +88,7 @@ export class MarketHub implements MarketDataSink {
 
   // ── Sink ───────────────────────────────────────────────────────────────
   onTrade(symbol: Sym, t: Trade): void {
+    this.lastData = Date.now();
     const st = this.stores[symbol];
     const tick = INSTRUMENTS[symbol].tickSize;
     // Validation: finite positive price on the tick grid, positive size, sane timestamp, no absurd jump.
@@ -105,6 +112,7 @@ export class MarketHub implements MarketDataSink {
     this.stores[symbol].depth = depth;
   }
   onBars(symbol: Sym, bars: Bar[], last: { price: number; t: number }): void {
+    this.lastData = Date.now();
     const st = this.stores[symbol];
     const ok = bars.filter((b) => Number.isFinite(b.o) && b.l > 0 && b.h >= b.l && b.v >= 0);
     if (!st || !ok.length || !(last.price > 0)) { this.rejected++; return; }

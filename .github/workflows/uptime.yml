@@ -1,0 +1,82 @@
+# Outside check of both Trade Pro servers (DECISIONS 75). Runs hourly on GitHub's free minutes.
+# If a server does not answer and Oracle reports its VM as STOPPED (e.g. reclaimed as idle), it is started
+# again through the OCI CLI with a key that may only read instances and use power actions (docs/OPERATIONS.md
+# "Outside check"), then checked again. Every outcome that needs you sends one ntfy alert.
+#
+# Repository variables (Settings → Secrets and variables → Actions → Variables):
+#   TRADEPRO_SERVERS   one per line: <name> <https-url> [<instance-ocid>]
+# Repository secrets (only needed for the automatic start; without them the check still alerts):
+#   NTFY_TOPIC, OCI_CLI_USER, OCI_CLI_TENANCY, OCI_CLI_FINGERPRINT, OCI_CLI_KEY_CONTENT, OCI_CLI_REGION
+name: uptime
+
+on:
+  schedule:
+    - cron: '23 * * * *' # hourly, off the top of the hour (GitHub delays busy :00 runs)
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15 # hard cap on billed minutes even if something hangs
+    env:
+      SERVERS: ${{ vars.TRADEPRO_SERVERS }}
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      OCI_CLI_USER: ${{ secrets.OCI_CLI_USER }}
+      OCI_CLI_TENANCY: ${{ secrets.OCI_CLI_TENANCY }}
+      OCI_CLI_FINGERPRINT: ${{ secrets.OCI_CLI_FINGERPRINT }}
+      OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_CLI_KEY_CONTENT }}
+      OCI_CLI_REGION: ${{ secrets.OCI_CLI_REGION }}
+    steps:
+      - name: Check servers and start stopped VMs
+        shell: bash
+        run: |
+          set -uo pipefail
+          if [ -z "${SERVERS// /}" ]; then echo "TRADEPRO_SERVERS is not set — nothing to check."; exit 0; fi
+
+          alert() { # title, message, priority
+            echo "ALERT: $1 — $2"
+            [ -n "$NTFY_TOPIC" ] && curl -sS -m 15 -o /dev/null -H "Title: $1" -H "Priority: $3" -d "$2" "https://ntfy.sh/$NTFY_TOPIC" || true
+          }
+          up() { curl -sf -m 15 -o /dev/null "$1/api/status"; }
+          oci_ready() { [ -n "$OCI_CLI_USER" ] && [ -n "$OCI_CLI_KEY_CONTENT" ]; }
+          oci_installed=0
+          need_oci() { if [ $oci_installed = 0 ]; then python3 -m pip install --quiet --user oci-cli >/dev/null && oci_installed=1; export PATH="$HOME/.local/bin:$PATH"; fi; }
+
+          failed=0
+          while read -r name url ocid; do
+            [ -z "${name:-}" ] && continue
+            url="${url%/}"
+            if up "$url" || { sleep 20; up "$url"; }; then echo "$name ok"; continue; fi
+            echo "$name is not answering"
+            if [ -z "${ocid:-}" ] || ! oci_ready; then
+              alert "Trade Pro: $name is down" "$name did not answer the hourly outside check (twice, 20 s apart). Automatic start is not set up; follow docs/OPERATIONS.md \"Server down\"." 5
+              failed=1; continue
+            fi
+            need_oci
+            state=$(oci compute instance get --instance-id "$ocid" --query 'data."lifecycle-state"' --raw-output 2>/dev/null || echo UNKNOWN)
+            echo "$name VM state: $state"
+            if [ "$state" = "STOPPED" ]; then
+              if oci compute instance action --instance-id "$ocid" --action START --wait-for-state RUNNING --max-wait-seconds 420 >/dev/null; then
+                for i in $(seq 1 20); do up "$url" && break; sleep 15; done
+                if up "$url"; then
+                  alert "Trade Pro: $name was stopped and is back" "Oracle had stopped $name (likely the idle-VM rule); the outside check started it and it answers again. Nothing to do; see docs/OPERATIONS.md \"Outside check\" if it repeats." 3
+                else
+                  alert "Trade Pro: $name started but not answering" "$name was stopped; it was started again but Trade Pro does not answer after 5 minutes. Follow docs/OPERATIONS.md \"Server down\"." 5
+                  failed=1
+                fi
+              else
+                alert "Trade Pro: could not start $name" "$name is stopped and the start request failed (capacity or permissions). Start it in the Oracle console, then check docs/OPERATIONS.md \"Outside check\"." 5
+                failed=1
+              fi
+            else
+              alert "Trade Pro: $name is down" "$name does not answer but its VM is $state, so it was not restarted from outside. Follow docs/OPERATIONS.md \"Server down\"." 5
+              failed=1
+            fi
+          done <<< "$SERVERS"
+          exit $failed

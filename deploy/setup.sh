@@ -100,6 +100,10 @@ cat > /etc/systemd/system/tradepro.service <<EOF
 Description=Trade Pro gateway
 After=network-online.target
 Wants=network-online.target
+# Self-healing: restart on any exit, but at most 3 starts in 10 minutes; then stop and send a phone alert.
+StartLimitIntervalSec=600
+StartLimitBurst=3
+OnFailure=tradepro-alert@%n.service
 
 [Service]
 User=tradepro
@@ -126,9 +130,65 @@ LockPersonality=yes
 [Install]
 WantedBy=multi-user.target
 EOF
+
+# Phone alert when systemd gives up on a unit (uses TRADEPRO_NTFY_TOPIC from $ENVF if set).
+cat > /etc/systemd/system/tradepro-alert@.service <<EOF
+[Unit]
+Description=Trade Pro alert: %i stopped restarting
+
+[Service]
+Type=oneshot
+User=tradepro
+Group=tradepro
+WorkingDirectory=$APP
+EnvironmentFile=$ENVF
+Environment=HOME=$APP/data
+ExecStart=$NODE_BIN node_modules/tsx/dist/cli.mjs scripts/ops.ts alert gave-up %i
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+EOF
+
+# Watchdog probe every minute: HTTP + WebSocket check of the gateway (catches a frozen process, which systemd
+# alone cannot see), restarts it within the same 3-in-10-minutes budget, and checks the other server if
+# TRADEPRO_PEER_URL is set. Runs as root only so it can call 'systemctl restart tradepro'; its state lives in
+# /var/lib/tradepro-probe, never in the app's data folder.
+cat > /etc/systemd/system/tradepro-probe.service <<EOF
+[Unit]
+Description=Trade Pro watchdog probe
+After=tradepro.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=$APP
+EnvironmentFile=$ENVF
+Environment=TRADEPRO_PROBE_STATE=/var/lib/tradepro-probe
+StateDirectory=tradepro-probe
+ExecStart=$NODE_BIN node_modules/tsx/dist/cli.mjs scripts/ops.ts probe --restart
+TimeoutStartSec=90
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+EOF
+cat > /etc/systemd/system/tradepro-probe.timer <<EOF
+[Unit]
+Description=Trade Pro watchdog probe every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target
+EOF
+
 systemctl daemon-reload
 systemctl enable tradepro >/dev/null 2>&1
 systemctl restart tradepro
+systemctl enable --now tradepro-probe.timer >/dev/null 2>&1
 
 # ── 7. HTTPS reverse proxy ───────────────────────────────────────────────────
 say "Configuring Caddy for https://$DOMAIN"

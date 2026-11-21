@@ -31,6 +31,10 @@ import { PUBLIC_MIN_PASSWORD, clientIp, exposureFrom } from '../shared/exposure'
 import { TradovateSession } from './tradovate/session';
 import { TradovateMarketData } from './tradovate/marketData';
 import { deviceId, type TvEnv } from './tradovate/client';
+import { Metrics } from './ops/metrics';
+import { Alerter } from './ops/alerter';
+import { notifierFrom } from './ops/notify';
+import { STATUS_HEADERS, createOps, statusHtml } from './ops/observe';
 
 // Settings were renamed from KESTREL_* to TRADEPRO_*; the old names still work.
 for (const [k, v] of Object.entries(process.env)) if (k.startsWith('KESTREL_') && process.env[`TRADEPRO_${k.slice(8)}`] === undefined) process.env[`TRADEPRO_${k.slice(8)}`] = v;
@@ -338,9 +342,28 @@ function trusted(req: IncomingMessage): boolean {
 }
 const bearer = (req: IncomingMessage) => { const h = String(req.headers.authorization ?? ''); return h.startsWith('Bearer ') ? h.slice(7) : null; };
 const json = (res: ServerResponse, code: number, data: unknown) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
+const metrics = new Metrics(DATA);
 const http = createServer((req, res) => {
+  const t0 = performance.now();
+  res.once('finish', () => metrics.request(performance.now() - t0, res.statusCode));
   // A malformed request must never take the gateway down (an unhandled rejection would end the process).
-  route(req, res).catch((e) => { console.error('[http]', req.method, (req.url ?? '').slice(0, 120), (e as Error).message); if (!res.headersSent) json(res, 400, { ok: false, reason: 'Bad request' }); else res.end(); });
+  route(req, res).catch((e) => { metrics.error(); console.error('[http]', req.method, (req.url ?? '').slice(0, 120), (e as Error).message); if (!res.headersSent) json(res, 400, { ok: false, reason: 'Bad request' }); else res.end(); });
+});
+metrics.attach(http);
+let alerter: Alerter;
+try { alerter = new Alerter(DATA, notifierFrom(process.env)); }
+catch (e) { console.error(`[alert] ${(e as Error).message} — phone alerts are off`); alerter = new Alerter(DATA, notifierFrom({})); }
+const ops = createOps({
+  dataDir: DATA, rootDir: ROOT, hub, metrics, alerter,
+  feedId: () => feedId, busy: () => switching,
+  restartFeed: async () => {
+    // Same source, fresh provider instance (new connections, timers and state).
+    switching = true;
+    try { await hub.use(feeds[feedId]()); } finally { switching = false; broadcast(quotesMsg(Date.now())); broadcast({ type: 'bars', symbols: SYMBOLS }); }
+  },
+  clients: () => clients.size,
+  publicHost: EXPOSURE.hosts[0]?.replace(/:\d+$/, '') ?? null,
+  log: (type, detail) => audit.add(type, undefined, detail as Record<string, string | number | boolean | null>),
 });
 async function route(req: IncomingMessage, res: ServerResponse) {
   const url = (req.url ?? '/').split('?')[0];
@@ -485,6 +508,9 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     return json(res, 404, { ok: false });
   }
   if (url.startsWith('/api/security') || url.startsWith('/api/passkey') || url === '/api/login' || url === '/api/logout' || url === '/api/password' || url === '/api/auth') return securityRoute(url, req, res);
+  if (url === '/status' && req.method === 'GET') { const doc = await ops.status(); res.writeHead(200, STATUS_HEADERS); return void res.end(statusHtml(doc)); }
+  if (url === '/api/status' && req.method === 'GET') return json(res, 200, await ops.status());
+  if (url === '/api/admin' && req.method === 'GET') { if (!auth.valid(bearer(req))) return json(res, 401, { ok: false, reason: 'Sign in first' }); return json(res, 200, await ops.admin()); }
   if (url === '/api/health') return json(res, 200, (EXPOSURE.isPublic || auth.required) && !auth.valid(bearer(req)) ? { ok: true } : { ok: true, feed: hub.provider.info(), clients: clients.size, rejectedTicks: hub.rejected });
   return serveStatic(url, res);
 }
@@ -608,6 +634,7 @@ async function refreshMacro() {
 async function main() {
   http.listen(PORT, EXPOSURE.host, () => console.log(`[trade-pro] gateway listening on ${EXPOSURE.host}:${PORT}${auth.required ? ' (password protected)' : ''}${EXPOSURE.origins.length ? ` · public at ${EXPOSURE.origins.join(', ')}` : ''}`));
   setInterval(flushTrades, 100);
+  ops.start();
   setInterval(() => {
     for (const sym of SYMBOLS) {
       const d = hub.depthOf(sym);

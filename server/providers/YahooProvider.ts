@@ -106,5 +106,7 @@ export class YahooProvider implements MarketDataProvider {
     void poll();
   }
 
+  heartbeat(): number { return this.lastOk; }
+
   stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }
 }

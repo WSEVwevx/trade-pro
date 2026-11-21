@@ -8,8 +8,9 @@ import { DEFAULT_HOTKEYS, DEFAULT_PREFS, useStore, type HotkeyAction, type Prefs
 import { uid } from '../chart/registry';
 import { Check, Field, LOCAL_TZ, Num, Seg, confirmDialog, money } from '../ui/bits';
 import { Security } from './Security';
+import { System } from './System';
 
-const TABS = [['look', 'Appearance'], ['trade', 'Trading & hotkeys'], ['risk', 'Risk'], ['sessions', 'Sessions'], ['data', 'Data & brokers'], ['sec', 'Security'], ['ws', 'Workspaces']] as const;
+const TABS = [['look', 'Appearance'], ['trade', 'Trading & hotkeys'], ['risk', 'Risk'], ['sessions', 'Sessions'], ['data', 'Data & brokers'], ['sec', 'Security'], ['sys', 'System'], ['ws', 'Workspaces']] as const;
 const HK: [HotkeyAction, string, boolean][] = [['buyMarket', 'Buy at market', true], ['sellMarket', 'Sell at market', true], ['flatten', 'Flatten position', true], ['cancelAll', 'Cancel all orders', true], ['qtyUp', 'Quantity +1', true], ['qtyDown', 'Quantity −1', true],
   ['toolCursor', 'Crosshair tool', false], ['toolHline', 'Horizontal line', false], ['toolTrend', 'Trend line', false], ['toolFib', 'Fibonacci', false], ['toolRect', 'Rectangle', false], ['toolRuler', 'Ruler', false]];
 const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
@@ -283,6 +284,7 @@ export function SettingsView() {
         </div>
       )}
       {tab === 'sec' && <Security />}
+      {tab === 'sys' && <System />}
       {tab === 'ws' && (
         <div className="col" style={{ gap: 12, maxWidth: 620 }}>
           <div className="src">A workspace stores the chart layout, every chart’s instrument, timeframe, indicators and profile settings, and panel sizes. Drawings are kept per instrument and shared across workspaces.</div>
