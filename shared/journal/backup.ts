@@ -17,7 +17,8 @@ export function canonical(v: unknown): string {
   const o = v as Record<string, unknown>;
   return `{${Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`).join(',')}}`;
 }
-const checksum = (doc: JournalDoc) => fnv(canonical(doc)) + ':' + canonical(doc).length;
+const checksum = (doc: JournalDoc) => { const c = canonical(doc); return fnv(c) + ':' + c.length; };
+export const journalChecksum = checksum;
 
 export const countsOf = (d: JournalDoc): BackupCounts => ({
   fills: d.fills.length, annotations: Object.keys(d.annotations).length, days: Object.keys(d.days).length, setups: Object.keys(d.setups).length, edits: d.edits.length,

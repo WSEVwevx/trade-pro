@@ -148,6 +148,9 @@ src/         React client
 - The password protects a single user. Exposing the gateway needs HTTPS: public mode refuses plain HTTP and
   requires a password ([DEPLOY.md](docs/DEPLOY.md)). The setup script is written for Ubuntu and was syntax-checked and
   tested piece by piece on Windows, not run end to end on a cloud VM.
+- Encrypted backups (`npm run ops`, [OPERATIONS.md](docs/OPERATIONS.md)) are tested end to end with a local
+  folder as the store, including rebuilding a deleted data folder byte for byte. The Oracle Object Storage
+  store is tested against a mock of its API only, and the systemd timers have not run on a server yet.
 - The Tradovate adapter is tested against a mock of Tradovate's API, not a real account. Paper results are hypothetical.
 - CSV import presets were built from the platforms' documented columns and tested on sample files, not on
   real exports from every platform version; unrecognised files can be mapped column by column.
