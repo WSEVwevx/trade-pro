@@ -152,3 +152,22 @@ tr.early td { opacity: .75; }
 .jimp-table th, .jimp-table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--border); }
 .jimp-table th { color: var(--faint); font-weight: 500; } .jimp-table .num { text-align: right; }
 .jreport { width: 100%; height: 62vh; border: 1px solid var(--border); border-radius: 4px; background: #fff; }
+
+/* Offline conflicts: the two versions side by side (stacked on phones). */
+.jconflict { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.jconflict pre { margin: 4px 0 0; padding: 8px; background: var(--raised); border: 1px solid var(--border); border-radius: 2px; white-space: pre-wrap; word-break: break-word; font: inherit; max-height: 220px; overflow: auto; }
+
+/* ── Phone layout (≤ 760 px): journal, dashboard, daily review and coach in one column. ── */
+@media (max-width: 760px) {
+  .jhead { gap: 8px; }
+  .jhead h1 { width: 100%; }
+  .jhead .seg { overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+  .jkeys { display: none; }
+  .jkpis, .jkpis-sm { grid-template-columns: 1fr 1fr; }
+  .jgrid2, .jdaily, .jwhatif, .jform, .jctx, .jconflict { grid-template-columns: 1fr !important; }
+  .jdays { flex-direction: row; max-height: none; overflow-x: auto; position: static; padding: 4px; }
+  .jdays .label { display: none; }
+  .jday { flex: none; flex-direction: column; min-width: 96px; }
+  .jdrawer { width: 100vw; border-left: 0; }
+  .jcal { grid-template-columns: 1fr; }
+}

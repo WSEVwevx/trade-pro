@@ -71,7 +71,7 @@ export function DailyTab({ data }: { data: JData }) {
             <label><span className="label">Max loss today ($)</span><input className="input" type="number" min={0} step={50} value={plan.maxLoss ?? ''} onChange={(e) => setPlan({ ...plan, maxLoss: e.target.value === '' ? null : Math.max(0, Number(e.target.value)) })} /></label>
             <label className="wide"><span className="label">Key levels</span><textarea className="input" rows={3} value={plan.levels} onChange={(e) => setPlan({ ...plan, levels: e.target.value })} placeholder="ONH 21,480 · PDH 21,455 · PD VAL 21,310 · weekly low 21,200" /></label>
             <label className="wide"><span className="label">Scenarios</span><textarea className="input" rows={4} value={plan.scenarios} onChange={(e) => setPlan({ ...plan, scenarios: e.target.value })} placeholder="If we open inside value and reject VAH → short to POC. If we accept above ONH → long pullbacks to VWAP. CPI 08:30: no trades before 09:45." /></label>
-            <div className="row wide"><span className="sp" /><button className="btn on" disabled={!planDirty} onClick={() => void save({ plan })}>Save plan</button></div>
+            <div className="row wide"><span className="sp" /><button className="btn on" disabled={!planDirty} onClick={() => void feed.writeNote({ kind: 'day', date, field: 'plan' }, plan)}>Save plan</button></div>
           </div></div>
           <div className="card"><div className="card-h"><h2>Rules & state</h2><span className="src">automatic: Settings → Risk · checklist: Setups</span></div><div className="card-b">
             <DayChecks day={disc} />
@@ -91,10 +91,10 @@ export function DailyTab({ data }: { data: JData }) {
 
         <div className="jgrid2">
           <div className="card"><div className="card-h"><h2>Session notes</h2><span className="src">during the session</span></div><div className="card-b">
-            <textarea className="input" aria-label="Session notes" style={{ width: '100%' }} rows={6} value={sn} onChange={(e) => setSn(e.target.value)} onBlur={() => sn !== note.sessionNotes && void save({ sessionNotes: sn })} placeholder="What's the market doing? What are you feeling?" />
+            <textarea className="input" aria-label="Session notes" style={{ width: '100%' }} rows={6} value={sn} onChange={(e) => setSn(e.target.value)} onBlur={() => sn !== note.sessionNotes && void feed.writeNote({ kind: 'day', date, field: 'sessionNotes' }, sn)} placeholder="What's the market doing? What are you feeling?" />
           </div></div>
           <div className="card"><div className="card-h"><h2>Post-session review</h2></div><div className="card-b">
-            <textarea className="input" aria-label="End-of-day review" style={{ width: '100%' }} rows={6} value={rv} onChange={(e) => setRv(e.target.value)} onBlur={() => rv !== note.review && void save({ review: rv })} placeholder="Did you follow the plan? Best trade, worst trade, one thing to change tomorrow." />
+            <textarea className="input" aria-label="End-of-day review" style={{ width: '100%' }} rows={6} value={rv} onChange={(e) => setRv(e.target.value)} onBlur={() => rv !== note.review && void feed.writeNote({ kind: 'day', date, field: 'review' }, rv)} placeholder="Did you follow the plan? Best trade, worst trade, one thing to change tomorrow." />
           </div></div>
         </div>
 

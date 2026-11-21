@@ -35,6 +35,9 @@ import { Metrics } from './ops/metrics';
 import { Alerter } from './ops/alerter';
 import { notifierFrom } from './ops/notify';
 import { STATUS_HEADERS, createOps, statusHtml } from './ops/observe';
+import { PushService, idOf, sanitizeSub } from './push';
+import { AlertEngine } from './alertEngine';
+import { sanitizeRules, type GuardState } from '../shared/alerts';
 
 // Settings were renamed from KESTREL_* to TRADEPRO_*; the old names still work.
 for (const [k, v] of Object.entries(process.env)) if (k.startsWith('KESTREL_') && process.env[`TRADEPRO_${k.slice(8)}`] === undefined) process.env[`TRADEPRO_${k.slice(8)}`] = v;
@@ -83,6 +86,10 @@ let switching = false;
 
 const send = (ws: WebSocket, m: ServerMsg) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); };
 const broadcast = (m: ServerMsg) => { const s = JSON.stringify(m); for (const [ws, c] of clients) if (c.authed && ws.readyState === ws.OPEN) ws.send(s); };
+// Web Push identifies this server to the push services with a URL or mailto (RFC 8292); never the user's email.
+const PUSH_SUBJECT = process.env.TRADEPRO_PUSH_SUBJECT?.trim() || EXPOSURE.origins.find((o) => o.startsWith('https://')) || 'https://tradepro.invalid';
+const push = new PushService(DATA, PUSH_SUBJECT);
+const alertEngine = new AlertEngine(DATA, push, broadcast);
 
 let saveTimer: NodeJS.Timeout | null = null;
 function saveSoon() {
@@ -105,6 +112,10 @@ const journal = new JournalStore(DATA, state.journal, {
 let accountsDirty = false;
 /** Facts the guardrails need that an order doesn't carry: the news calendar and today's last losing exit. */
 const coach = new CoachService(DATA, { journal, rs: () => state.paper.riskSettings, events: () => macro.events.map((e) => ({ t: e.t, title: e.title, impact: e.impact })) });
+function paperGuard(): GuardState {
+  const snap = paper.snapshot(), r = snap.risk, rs = snap.riskSettings;
+  return { account: snap.id, dayStart: r.dayStart, net: Math.round((r.realized - r.commissions + paper.unrealized()) * 100) / 100, maxDailyLoss: rs.maxDailyLoss, warnAtPct: rs.warnAtPct, enabled: rs.enabled, locked: r.locked, lockReason: r.lockReason, positions: snap.positions.map((p) => ({ symbol: p.symbol, qty: p.qty })) };
+}
 function guardEnv(account: string): GuardEnv {
   const day = tradingDate(Date.now());
   const lastLossAt = journal.trades().filter((t) => t.account === account && t.tradingDate === day && t.net < 0).reduce<number | null>((m, t) => (m == null || t.exitTime > m ? t.exitTime : m), null);
@@ -287,7 +298,7 @@ async function handle(ws: WebSocket, m: ClientMsg) {
 
 // ── HTTP: packaged client ────────────────────────────────────────────────────
 const DIST = path.join(ROOT, 'dist');
-const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon' };
+const MIME: Record<string, string> = { '.webmanifest': 'application/manifest+json', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon' };
 /**
  * Security headers for the app page. Everything is served from this origin except the optional TradingView
  * chart, which is TradingView's own page in a cross-origin frame (no third-party script runs in this page). Inline styles are allowed because the printable report (a sandboxed srcdoc
@@ -298,6 +309,7 @@ const PAGE_HEADERS: Record<string, string> = {
     "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:", "font-src 'self' data:", "connect-src 'self'",
     "frame-src https://*.tradingview.com https://*.tradingview-widget.com", "child-src https://*.tradingview.com https://*.tradingview-widget.com",
+    "worker-src 'self'", "manifest-src 'self'",
     "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
   ].join('; '),
   'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), publickey-credentials-get=(self), publickey-credentials-create=(self)',
@@ -313,7 +325,9 @@ async function serveStatic(url: string, res: ServerResponse) {
   try {
     const data = await fs.readFile(file);
     const html = file.endsWith('index.html');
-    res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream', 'cache-control': html ? 'no-store' : 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', ...(html ? PAGE_HEADERS : {}) });
+    // Only content-hashed build files are cached forever; the service worker, manifest and icons must update.
+    const hashed = rel.replace(/\\/g, '/').startsWith('assets/');
+    res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream', 'cache-control': html ? 'no-store' : hashed ? 'public, max-age=31536000, immutable' : 'no-cache', 'x-content-type-options': 'nosniff', ...(html ? PAGE_HEADERS : {}), ...(file.endsWith('sw.js') ? { 'service-worker-allowed': '/' } : {}) });
     res.end(data);
   } catch { json(res, 404, { ok: false }); }
 }
@@ -508,6 +522,37 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     return json(res, 404, { ok: false });
   }
   if (url.startsWith('/api/security') || url.startsWith('/api/passkey') || url === '/api/login' || url === '/api/logout' || url === '/api/password' || url === '/api/auth') return securityRoute(url, req, res);
+  if (url === '/api/alerts' || url.startsWith('/api/push')) {
+    if (!auth.valid(bearer(req))) return json(res, 401, { ok: false, reason: 'Sign in first' });
+    if (url === '/api/alerts' && req.method === 'GET') return json(res, 200, { ok: true, rules: alertEngine.rules, initialized: alertEngine.initialized, updatedAt: alertEngine.updatedAt });
+    if (url === '/api/push' && req.method === 'GET') return json(res, 200, { ok: true, publicKey: push.publicKey, devices: push.list() });
+    if (req.method !== 'POST') return json(res, 405, { ok: false });
+    const b = await body(req, 64 * 1024);
+    if (url === '/api/alerts') {
+      const rules = sanitizeRules(b.rules);
+      if (!rules) return json(res, 400, { ok: false, reason: 'Invalid alert rules' });
+      await alertEngine.setRules(rules);
+      return json(res, 200, { ok: true, updatedAt: alertEngine.updatedAt });
+    }
+    if (url === '/api/push/subscribe') {
+      const sub = sanitizeSub(b.subscription, typeof b.device === 'string' ? b.device : 'Unknown device', Date.now());
+      if (typeof sub === 'string') return json(res, 400, { ok: false, reason: sub });
+      await push.add(sub);
+      audit.add('push.subscribe', ipOf(req), { device: sub.device, service: new URL(sub.endpoint).hostname });
+      return json(res, 200, { ok: true, id: idOf(sub.endpoint), devices: push.list() });
+    }
+    if (url === '/api/push/remove') {
+      const id = typeof b.id === 'string' ? b.id.slice(0, 1000) : '';
+      const removed = await push.remove(id);
+      if (removed) audit.add('push.remove', ipOf(req), {});
+      return json(res, 200, { ok: true, removed, devices: push.list() });
+    }
+    if (url === '/api/push/test') {
+      const r = await push.send({ kind: 'test', title: 'Trade Pro test notification', body: 'Push notifications reach this device, even with Trade Pro closed.', tag: 'test' });
+      return json(res, 200, { ok: r.sent > 0, ...r, devices: push.list(), reason: r.capped ? 'Hourly push limit reached' : r.sent ? undefined : 'No device accepted the message' });
+    }
+    return json(res, 404, { ok: false });
+  }
   if (url === '/status' && req.method === 'GET') { const doc = await ops.status(); res.writeHead(200, STATUS_HEADERS); return void res.end(statusHtml(doc)); }
   if (url === '/api/status' && req.method === 'GET') return json(res, 200, await ops.status());
   if (url === '/api/admin' && req.method === 'GET') { if (!auth.valid(bearer(req))) return json(res, 401, { ok: false, reason: 'Sign in first' }); return json(res, 200, await ops.admin()); }
@@ -650,6 +695,9 @@ async function main() {
     if (hub.ready) paper.tick(now);
     if (tv.status === 'connected') for (const b of tv.brokerList()) b.tick();
     if (feedId === 'tradovate' && tv.status !== 'connected' && !switching) void setFeed(null, 'yahoo', true);
+    // Alerts and guardrail warnings run here, not in the browser, so they reach phones with the app closed.
+    if (hub.ready) void alertEngine.tick(SYMBOLS.map((sym) => hub.quote(sym, now)), now).catch((e) => console.error('[alerts]', e));
+    void alertEngine.guard([paperGuard()], macro.events, now).catch((e) => console.error('[guard]', e));
     if (clients.size) { broadcast(quotesMsg(now)); broadcast(accountsMsg()); }
   }, 1000);
   setInterval(() => { for (const [ws, c] of clients) { if (!c.alive) { ws.terminate(); clients.delete(ws); } else { c.alive = false; ws.ping(); } } }, 15_000);

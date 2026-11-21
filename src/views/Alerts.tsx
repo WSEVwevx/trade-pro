@@ -4,6 +4,7 @@ import { ALERT_KINDS, beep } from '../data/actions';
 import { feed, useFeed } from '../data/feed';
 import { useStore, type AlertKind } from '../state/store';
 import { Check, Field, Num, px, time, useTz } from '../ui/bits';
+import { PushCard } from './PushCard';
 
 export function AlertsView() {
   const f = useFeed();
@@ -20,8 +21,8 @@ export function AlertsView() {
   const describe = (k: AlertKind, val: number) => { const d = ALERT_KINDS[k]; return d.needsValue ? `${d.name} ${k === 'price' ? px(val) : val + d.unit}` : d.name; };
   return (
     <div className="page">
-      <div className="row" style={{ marginBottom: 14 }}><h1>Alerts</h1><span className="sp" /><span className="src">Evaluated once per second against the gateway quote stream while this window is open</span></div>
-      <div className="cards" style={{ gridTemplateColumns: 'minmax(320px, 420px) 1fr', alignItems: 'start' }}>
+      <div className="row" style={{ marginBottom: 14 }}><h1>Alerts</h1><span className="sp" /><span className="src">Evaluated on the gateway once per second against its quote stream — they fire even with this window closed</span></div>
+      <div className="cards alerts-grid">
         <div className="col" style={{ gap: 12 }}>
           <div className="card">
             <div className="card-h"><h2>New alert</h2></div>
@@ -42,9 +43,10 @@ export function AlertsView() {
             <div className="card-b col" style={{ gap: 9 }}>
               <div className="row"><Check checked={s.prefs.sound} onChange={(sound) => s.setPrefs({ sound })}>Sound</Check><span className="sp" /><button className="btn sm" onClick={beep}>Test tone</button></div>
               <div className="row"><Check checked={s.prefs.desktop && perm === 'granted'} onChange={async (on) => { if (on && perm !== 'granted' && perm !== 'unsupported') { const r = await Notification.requestPermission(); s.setPrefs({ desktop: r === 'granted' }); if (r !== 'granted') feed.notify('warn', 'Desktop notifications were not permitted by the browser'); } else s.setPrefs({ desktop: on }); }}>Desktop notifications</Check><span className="sp" /><span className="src">browser permission: {perm}</span></div>
-              <div className="src">In-app toasts are always shown.</div>
+              <div className="src">In-app toasts are always shown. Sound and desktop notifications here need Trade Pro open; for alerts with the app closed, use push below.</div>
             </div>
           </div>
+          <PushCard />
         </div>
         <div className="col" style={{ gap: 12 }}>
           <div className="card">

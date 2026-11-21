@@ -91,6 +91,26 @@ npm test           # unit tests: sessions/DST, order flow, risk, paper fills, Tr
 
 Requires Node.js 20+.
 
+## Install it on your phone (PWA)
+
+Once Trade Pro runs at its HTTPS address ([DEPLOY.md](docs/DEPLOY.md)) it can be installed as an app:
+
+- **Android (Chrome):** open the address, then use the menu and choose **Install app** (or "Add to Home screen").
+- **iPhone / iPad (iOS 16.4+):** open it in Safari, tap **Share → Add to Home Screen**, then open Trade Pro from the home screen.
+- **Desktop (Chrome / Edge):** use the install icon in the address bar.
+
+Then, on each device you own:
+
+1. **Alerts → Phone & background delivery → Send alerts to this device.** Price alerts and guardrail warnings
+   are checked on the gateway every second and arrive even when the app is closed. Use **Send a test** to check.
+2. Tick **Keep a copy of the journal on this device** to read the journal and daily notes with no connection.
+   The copy is labelled "Offline — journal as of &lt;time&gt;". Notes written offline are sent on reconnect; if the
+   same note was changed elsewhere meanwhile, the Journal asks which to keep. Orders can never be placed or
+   queued offline.
+
+The gateway generates its own push keys on first run; they are stored in `data/push.json` (the private half never
+leaves the server).
+
 ## Use it as a website (free)
 
 Trade Pro can run on a free always-on cloud server (Oracle Always Free or Google's e2-micro) at an HTTPS
@@ -143,7 +163,17 @@ src/         React client
   approximate (and on the delayed feed, from 1-minute OHLC only).
 - CPI / PPI / payrolls dates are not fetched (BLS refuses automated access); add them by hand.
 - Holiday detection flags the day; exact CME halt times are not modelled.
-- Alerts are evaluated in the browser, so they only fire while the app is open.
+- Install and phone use (Phase 7) were tested in the desktop app's built-in browser on localhost:
+  - The service worker caches the shell, and the app plus the saved journal opened with the gateway stopped.
+  - Two notes were written offline: one synced on reconnect, the other was changed on the gateway meanwhile,
+    became a conflict and was resolved with "keep both".
+  - Order buttons were disabled while offline.
+  - The layout was checked at 375 px.
+  - Push sending, the endpoint allowlist, the hourly cap and gateway alerts are unit-tested with a fake push
+    service.
+  - **Not yet tested:** installing on a real phone, airplane mode on a phone, and a notification arriving with
+    the app closed. The built-in browser refuses notification permission, and phone push needs the HTTPS server.
+    Guardrail push covers the paper account only.
 - Bracket stops attach when the entry order is completely filled, not on each partial fill.
 - The password protects a single user. Exposing the gateway needs HTTPS: public mode refuses plain HTTP and
   requires a password ([DEPLOY.md](docs/DEPLOY.md)). The setup script is written for Ubuntu and was syntax-checked and

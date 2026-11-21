@@ -144,7 +144,7 @@ export function TradeDrawer({ trade: t, data, onClose }: { trade: JournalTradeV2
                 <input ref={tagRef} className="input" style={{ width: 140 }} value={tag} placeholder="add tag ⏎  ( t )" onChange={(e) => setTag(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && tag.trim()) { void save({ tags: [...t.annotation.tags, tag.trim()] }); setTag(''); } }} />
               </div></label>
             <label className="wide"><span className="label">Notes ( n )</span>
-              <textarea ref={noteRef} className="input" rows={4} value={note} maxLength={8000} onChange={(e) => setNote(e.target.value)} onBlur={() => note !== t.annotation.notes && void save({ notes: note })} placeholder="What did you see? Why did you take it? What would you do differently?" /></label>
+              <textarea ref={noteRef} className="input" rows={4} value={note} maxLength={8000} onChange={(e) => setNote(e.target.value)} onBlur={() => note !== t.annotation.notes && void feed.writeNote({ kind: 'trade', tradeId: t.id, field: 'notes' }, note)} placeholder="What did you see? Why did you take it? What would you do differently?" /></label>
             <label className="wide"><span className="label">Screenshots ({t.annotation.screenshots.length}/4)</span>
               <div className="row" style={{ flexWrap: 'wrap' }}>
                 {t.annotation.screenshots.map((s, i) => <div key={i} className="jshot"><a href={s} target="_blank" rel="noreferrer"><img src={s} alt={`Screenshot ${i + 1}`} /></a><button className="x" aria-label="Remove screenshot" onClick={() => void save({ screenshots: t.annotation.screenshots.filter((_, k) => k !== i) })}>×</button></div>)}

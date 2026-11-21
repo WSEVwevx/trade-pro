@@ -43,7 +43,7 @@ async function auth() {
   const probes: [string, string][] = [
     ['GET', '/api/journal'], ['GET', '/api/journal/backup'], ['POST', '/api/journal/restore'], ['POST', '/api/journal/import'], ['POST', '/api/journal/annotate'],
     ['GET', '/api/tradovate'], ['POST', '/api/tradovate/connect'], ['GET', '/api/coach/status'], ['POST', '/api/coach/settings'],
-    ['GET', '/api/security'], ['POST', '/api/security/sessions/revoke'], ['POST', '/api/security/totp/begin'], ['POST', '/api/passkey/register/options'], ['POST', '/api/logout'], ['GET', '/api/admin'],
+    ['GET', '/api/security'], ['POST', '/api/security/sessions/revoke'], ['POST', '/api/security/totp/begin'], ['POST', '/api/passkey/register/options'], ['POST', '/api/logout'], ['GET', '/api/admin'], ['GET', '/api/alerts'], ['POST', '/api/alerts'], ['GET', '/api/push'], ['POST', '/api/push/subscribe'], ['POST', '/api/push/test'],
   ];
   const a = await (await req('/api/auth')).json() as { required: boolean };
   if (!a.required) { add('Access', 'A password is set', null, 'no password — local-only mode, access checks skipped'); return; }

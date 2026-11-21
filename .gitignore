@@ -4,7 +4,7 @@ dist/
 deploy-out/
 
 # Your data: journal, password hash, broker state, backups. Never commit.
-data/
+/data/
 backups-*/
 
 # Secrets and machine-specific settings

@@ -2,7 +2,7 @@ import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import { SYMBOLS, type Sym } from '../shared/types';
 import { isMarketOpen, sessionAt, usHoliday } from '../shared/sessions';
 import { feed, useFeed, useTick } from './data/feed';
-import { cancelAll, flatten, startAlertEngine, submitOrder } from './data/actions';
+import { cancelAll, flatten, startAlertSync, submitOrder } from './data/actions';
 import { useStore, type HotkeyAction, type Layout, type Tool, type View } from './state/store';
 import { ChartPanel, ToolRail } from './chart/ChartPanel';
 import { FloatingModules, SidePanel } from './panels/Side';
@@ -231,7 +231,7 @@ export default function App() {
   const started = useRef(false);
   if (!started.current) { started.current = true; feed.start(); }
 
-  useEffect(() => startAlertEngine(), []);
+  useEffect(() => startAlertSync(), []);
   useEffect(() => { feed.watch([symbol]); }, [symbol]);
   const accountIds = useFeed().accounts.map((a) => a.id).join('|');
   useEffect(() => {

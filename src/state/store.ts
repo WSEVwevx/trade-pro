@@ -18,8 +18,8 @@ export interface ChartCfg {
 }
 export interface ChartTemplate { type: ChartType; indicators: IndicatorInst[]; vp: ChartCfg['vp']; sessions: boolean; levels: ChartCfg['levels']; fp: ChartCfg['fp'] }
 
-export type AlertKind = 'price' | 'vwap' | 'sessionHL' | 'pdHL' | 'volSpike' | 'divergence' | 'bookImb' | 'poc' | 'va' | 'volExp';
-export interface AlertRule { id: string; symbol: Sym; kind: AlertKind; value: number; once: boolean; on: boolean; note: string; lastFired: number }
+import type { AlertKind, AlertRule } from '../../shared/alerts';
+export type { AlertKind, AlertRule };
 export interface CalEvent { id: string; t: number; title: string; impact: 'high' | 'medium' | 'low' }
 
 export type View = 'trade' | 'tv' | 'journal' | 'intel' | 'alerts' | 'settings';

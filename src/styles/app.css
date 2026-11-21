@@ -192,6 +192,7 @@ table.grid tbody tr:hover { background: var(--hover); }
 .card-h { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--border); }
 .card-b { padding: 12px; }
 .src { font-size: .8rem; color: var(--faint); white-space: nowrap; }
+div.src, .card-b .src { white-space: normal; }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: 3px; overflow: hidden; }
 .kpi { background: var(--panel); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
 .kpi b { font-family: var(--mono); font-size: 1.3rem; font-weight: 550; letter-spacing: -.02em; }
@@ -217,7 +218,7 @@ table.grid tbody tr:hover { background: var(--hover); }
 .float-b > .panel { flex: 1 !important; height: auto !important; }
 .float-grip { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; background: linear-gradient(135deg, transparent 50%, var(--border-strong) 50%); }
 .login { display: grid; place-items: center; height: 100%; background: var(--bg); }
-.login form { width: 320px; display: flex; flex-direction: column; gap: 12px; padding: 22px; border: 1px solid var(--border-strong); background: var(--panel); border-radius: 4px; }
+.login form { width: min(320px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 12px; padding: 22px; border: 1px solid var(--border-strong); background: var(--panel); border-radius: 4px; }
 a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
@@ -241,3 +242,51 @@ a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: un
 .input:focus-visible { outline: none; border-color: var(--accent); }
 tr:focus-visible { outline-offset: -2px; }
 .modal:focus-visible { outline: none; }
+
+/* Alerts page: form column + rules column on desktop. */
+.alerts-grid { grid-template-columns: minmax(320px, 420px) 1fr; align-items: start; }
+
+/* ── Phone layout (≤ 760 px) ─────────────────────────────────────────────────
+ * The rail becomes a bottom tab bar; pages go single-column. The trade view stays desktop-first but stacks:
+ * header strip, one chart, then the side panel (ladder / order ticket) and blotter, scrolled as one page. */
+@media (max-width: 760px) {
+  html, body { overscroll-behavior: none; }
+  .app { grid-template-rows: calc(38px + env(safe-area-inset-top)) 1fr; }
+  .topbar { padding-top: env(safe-area-inset-top); gap: 8px; overflow-x: auto; scrollbar-width: none; }
+  .topbar::-webkit-scrollbar { display: none; }
+  .topbar .vsep, .topbar .clock { display: none; }
+  .brand { min-width: 0; width: 38px; padding-left: 11px; }
+  .statusbar { display: none; }
+  .body { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
+  .body > main { grid-row: 1; }
+  .rail { grid-row: 2; flex-direction: row; justify-content: space-around; border-right: 0; border-top: 1px solid var(--border); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
+  .rail .sp { display: none; }
+  .rail button { width: 44px; height: 40px; }
+  .rail button.on::before { left: 10px; right: 10px; top: -5px; bottom: auto; width: auto; height: 2px; }
+  .page { padding: 12px 12px 24px; }
+  .cards, .alerts-grid { grid-template-columns: minmax(0, 1fr) !important; }
+  .cards > *, .col > * { min-width: 0; }
+  .page > .row { flex-wrap: wrap; row-gap: 4px; }
+  .page .src { white-space: normal; }
+  .card-h { flex-wrap: wrap; row-gap: 2px; }
+  .g3, .g4 { grid-template-columns: 1fr 1fr; }
+  .modal { max-width: calc(100vw - 16px); width: calc(100vw - 16px) !important; max-height: 92vh; }
+  .toasts { left: 8px; right: 8px; width: auto; bottom: calc(64px + env(safe-area-inset-bottom)); }
+  .pop { max-width: calc(100vw - 16px); }
+  table.grid { display: block; overflow-x: auto; white-space: nowrap; }
+  .input, select.input, textarea.input { font-size: 16px; } /* stops iOS zooming into fields */
+
+  /* Trade view: one scrolling column. */
+  .mh { height: auto; flex-direction: column; }
+  .mh-sym button { flex: 1; min-width: 0; padding: 6px 12px; }
+  .mh-stats { gap: 14px; padding: 6px 12px; overflow-x: auto; scrollbar-width: none; }
+  .mh-stats .stat:not(:nth-of-type(-n+3)), .mh-stats .opt { display: none; }
+  .ws { flex-direction: column; overflow-y: auto; height: auto; flex: 1; }
+  .ws-main { flex: none; }
+  .ws-main > .row.grow { height: 58vh; flex: none; }
+  .tools, .split-v, .split-h { display: none; }
+  .charts { grid-template: 1fr / 1fr !important; }
+  .charts > .chart:not(:first-child) { display: none; }
+  .side { width: 100% !important; flex: none; border-top: 1px solid var(--border-strong); }
+  .side > .panel { min-height: 320px; }
+}

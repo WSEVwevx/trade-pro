@@ -14,6 +14,8 @@ import { DisciplineCard } from './journal/Discipline';
 import { InsightsTab } from './journal/Insights';
 import { CoachTab } from './journal/Coach';
 import { BackupModal, ImportModal, ReportModal } from './journal/DataIO';
+import { OfflineBar } from './journal/Offline';
+import { useFeed } from '../data/feed';
 
 export function JournalView() {
   const data = useJournalData();
@@ -22,6 +24,7 @@ export function JournalView() {
   const [io, setIo] = useState<'import' | 'backup' | 'report' | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const sim = data.trades.filter((t) => t.simulated).length;
+  const offline = !useFeed().online;
   const sel = selected ? data.all.find((t) => t.id === selected) ?? null : null;
 
   useEffect(() => {
@@ -50,13 +53,14 @@ export function JournalView() {
         <Seg value={tab} onChange={(v) => set({ tab: v })} label="Journal section" options={[['dashboard', 'Dashboard'], ['trades', 'Trades'], ['insights', 'Insights'], ['daily', 'Daily'], ['setups', 'Setups'], ['coach', 'Coach']] as const} />
         <span className="sp" />
         <span className="faint jkeys">j/k trades · / search · 1–6 tabs · Esc close</span>
-        <button className="btn" onClick={() => setIo('import')}>Import</button>
+        <button className="btn" disabled={offline} onClick={() => setIo('import')}>Import</button>
         <button className="btn" disabled={!data.trades.length} onClick={() => exportCsv(data.trades)}>Export CSV</button>
-        <button className="btn" disabled={!data.trades.length} onClick={() => setIo('report')}>PDF report</button>
-        <button className="btn" onClick={() => setIo('backup')}>Backup</button>
-        <button className="btn on" onClick={() => setManual(true)}>Add trade</button>
+        <button className="btn" disabled={!data.trades.length || offline} onClick={() => setIo('report')}>PDF report</button>
+        <button className="btn" disabled={offline} onClick={() => setIo('backup')}>Backup</button>
+        <button className="btn on" disabled={offline} onClick={() => setManual(true)}>Add trade</button>
       </div>
       {(tab === 'dashboard' || tab === 'trades' || tab === 'insights') && <FilterBar data={data} searchRef={searchRef} />}
+      <OfflineBar />
       {data.error && <div className="banner bad" style={{ marginBottom: 10 }}>Journal unavailable: {data.error}</div>}
       {sim > 0 && <div className="banner warn" style={{ marginBottom: 10 }}>{sim === data.trades.length ? 'All' : `${sim} of ${data.trades.length}`} trades shown are paper fills{data.trades.some((t) => t.simulated && t.context?.provenance.simulated) ? ' (some priced on simulated data)' : ''}. Results are hypothetical, not real trading performance. Tick “Exclude paper” to hide them.</div>}
       {!data.loaded ? <div className="empty">Loading journal…</div>

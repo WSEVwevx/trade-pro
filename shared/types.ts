@@ -180,6 +180,7 @@ export type ClientMsg =
   | { type: 'sessions.set'; config: SessionConfig };
 
 export type ServerMsg =
+  | { type: 'alerts'; rules: import('./alerts').AlertRule[]; updatedAt: number; fired?: { text: string; t: number; ruleId: string }[] }
   | { type: 'welcome'; serverTime: number; providers: ProviderInfo[]; brokers: ProviderInfo[]; sessionConfig: SessionConfig }
   | { type: 'pong'; t: number; serverTime: number }
   | { type: 'trades'; symbol: Sym; trades: Trade[] }
