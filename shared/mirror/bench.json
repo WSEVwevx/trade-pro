@@ -1,0 +1,268 @@
+{
+ "version": "d1",
+ "set": "sealed",
+ "codeHash": "49829808ce3a8ffb",
+ "seed0": 50000000,
+ "tradersPerKind": 400,
+ "looks": 35,
+ "at": "2026-11-22",
+ "fdrTarget": 0.1,
+ "fdrEver": 0.022031250000000006,
+ "fdrEnd": 0.004322916666666667,
+ "fdrSe": 0.0025948189979889194,
+ "falseAlarmsPer100Clean": 2.875,
+ "behaviourAlarmsPer100Clean": 2.5,
+ "cleanSe": 0.5907985856025723,
+ "cleanTraders": 800,
+ "coverage": [
+  {
+   "n": 50,
+   "runs": 2400,
+   "coverage": 0.94,
+   "se": 0.004847679857416331,
+   "always": null
+  },
+  {
+   "n": 200,
+   "runs": 2400,
+   "coverage": 0.9433333333333334,
+   "se": 0.004719443626970041,
+   "always": null
+  },
+  {
+   "n": 1000,
+   "runs": 2400,
+   "coverage": 0.9558333333333333,
+   "se": 0.004194042015279047,
+   "always": 0.9804166666666667
+  }
+ ],
+ "luck": {
+  "luckyClaimedEdge": 0,
+  "unluckyClaimedHarm": 0,
+  "luckyHarmFound": 0.0275,
+  "unluckyEdgeFound": 0.115
+ },
+ "detectors": [
+  {
+   "key": "edge",
+   "title": "Positive expectancy",
+   "owner": "real-edge",
+   "enabled": true,
+   "precision": 0.9708588957055214,
+   "recall": 0.7875,
+   "power": [
+    {
+     "value": 0,
+     "lo": 8.673617379884035e-19,
+     "hi": 0.009512294334296508
+    },
+    {
+     "value": 0.0425,
+     "lo": 0.026701694991131116,
+     "hi": 0.06700205432475019
+    },
+    {
+     "value": 0.7875,
+     "lo": 0.7447739406814162,
+     "hi": 0.8247564900763633
+    }
+   ],
+   "medianTrades": 600,
+   "falsePer100Clean": 0
+  },
+  {
+   "key": "harm",
+   "title": "Negative expectancy",
+   "owner": "revenge",
+   "enabled": true,
+   "precision": 0.8020833333333334,
+   "recall": 0.1925,
+   "power": [
+    {
+     "value": 0.0025,
+     "lo": 0.0004414477868016362,
+     "hi": 0.01402328507582339
+    },
+    {
+     "value": 0.035,
+     "lo": 0.02096129419797776,
+     "hi": 0.057885139532918004
+    },
+    {
+     "value": 0.1925,
+     "lo": 0.156861025193276,
+     "hi": 0.2339890358223164
+    }
+   ],
+   "medianTrades": 550,
+   "falsePer100Clean": 0.375
+  },
+  {
+   "key": "revenge",
+   "title": "Quick re-entry after a loss",
+   "owner": "revenge",
+   "enabled": true,
+   "precision": 0.9569377990430622,
+   "recall": 1,
+   "power": [
+    {
+     "value": 0.0225,
+     "lo": 0.011881583530495034,
+     "hi": 0.04220265755875813
+    },
+    {
+     "value": 0.9425,
+     "lo": 0.9151991622718807,
+     "hi": 0.9613824572422669
+    },
+    {
+     "value": 1,
+     "lo": 0.9904877056657034,
+     "hi": 0.9999999999999999
+    }
+   ],
+   "medianTrades": 110,
+   "falsePer100Clean": 0.625
+  },
+  {
+   "key": "sizecreep",
+   "title": "Size creeping up in the day",
+   "owner": "size-creep",
+   "enabled": true,
+   "precision": 0.9925558312655087,
+   "recall": 1,
+   "power": [
+    {
+     "value": 0.2275,
+     "lo": 0.18912326740735153,
+     "hi": 0.2710609330048401
+    },
+    {
+     "value": 0.9975,
+     "lo": 0.9859767149241766,
+     "hi": 0.9995585522131983
+    },
+    {
+     "value": 1,
+     "lo": 0.9904877056657034,
+     "hi": 0.9999999999999999
+    }
+   ],
+   "medianTrades": 70,
+   "falsePer100Clean": 0.375
+  },
+  {
+   "key": "fatigue",
+   "title": "Worse late in the day",
+   "owner": "fatigue",
+   "enabled": true,
+   "precision": 0.887468030690537,
+   "recall": 0.8675,
+   "power": [
+    {
+     "value": 0,
+     "lo": 8.673617379884035e-19,
+     "hi": 0.009512294334296508
+    },
+    {
+     "value": 0.16,
+     "lo": 0.12733275559943816,
+     "hi": 0.1991356045478835
+    },
+    {
+     "value": 0.8675,
+     "lo": 0.8307536803033191,
+     "hi": 0.897254783360973
+    }
+   ],
+   "medianTrades": 450,
+   "falsePer100Clean": 0.875
+  },
+  {
+   "key": "earlyexit",
+   "title": "Leaving planned profit",
+   "owner": "early-exit",
+   "enabled": true,
+   "precision": 0.9684466019417476,
+   "recall": 0.9975,
+   "power": [
+    {
+     "value": 0.0025,
+     "lo": 0.0004414477868016362,
+     "hi": 0.01402328507582339
+    },
+    {
+     "value": 0.285,
+     "lo": 0.24297076989988833,
+     "hi": 0.33111951666385914
+    },
+    {
+     "value": 0.9975,
+     "lo": 0.9859767149241766,
+     "hi": 0.9995585522131983
+    }
+   ],
+   "medianTrades": 300,
+   "falsePer100Clean": 0.375
+  },
+  {
+   "key": "decay",
+   "title": "A setup losing its edge",
+   "owner": "decay",
+   "enabled": true,
+   "precision": 0.9308510638297872,
+   "recall": 0.4375,
+   "power": [
+    {
+     "value": 0,
+     "lo": 8.673617379884035e-19,
+     "hi": 0.009512294334296508
+    },
+    {
+     "value": 0,
+     "lo": 8.673617379884035e-19,
+     "hi": 0.009512294334296508
+    },
+    {
+     "value": 0.4375,
+     "lo": 0.3897078504391739,
+     "hi": 0.48648118635261317
+    }
+   ],
+   "medianTrades": 850,
+   "falsePer100Clean": 0.25
+  },
+  {
+   "key": "missing",
+   "title": "Trades missing from the journal",
+   "owner": "missing-logs",
+   "enabled": true,
+   "precision": 1,
+   "recall": 1,
+   "power": [
+    {
+     "value": 0.945,
+     "lo": 0.9181325521920267,
+     "hi": 0.9634015058504493
+    },
+    {
+     "value": 1,
+     "lo": 0.9904877056657034,
+     "hi": 0.9999999999999999
+    },
+    {
+     "value": 1,
+     "lo": 0.9904877056657034,
+     "hi": 0.9999999999999999
+    }
+   ],
+   "medianTrades": 20,
+   "falsePer100Clean": 0
+  }
+ ],
+ "pass": {
+  "fdr": true,
+  "coverage": true
+ }
+}

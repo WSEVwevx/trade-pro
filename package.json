@@ -22,6 +22,7 @@
     "deploy": "tsx scripts/deploy.ts",
     "budget": "tsx scripts/deploy.ts --budget",
     "chaos": "tsx scripts/chaos.ts",
+    "bench": "tsx scripts/bench.ts",
     "e2e": "playwright test -c e2e/playwright.config.ts e2e/full.spec.ts"
   },
   "dependencies": {
