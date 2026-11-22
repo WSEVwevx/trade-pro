@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13" role="img" aria-label="Trade Pro architecture: browsers reach one public name; Caddy on either server proxies to the primary; the primary replicates to the standby; GitHub Actions deploys to the standby first; backups go to Oracle Object Storage; alerts go to ntfy.">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#4a5a70"/></marker>
+    <style>.b{fill:#fff;stroke:#9aa8ba;stroke-width:1.2}.s{fill:#f3f6fa;stroke:#9aa8ba;stroke-width:1.2}.p{stroke:#1f7a4d;stroke-width:2}.l{stroke:#4a5a70;stroke-width:1.5;fill:none;marker-end:url(#a)}.d{stroke-dasharray:5 4}.t{font-weight:600;fill:#17212e}.m{fill:#4a5a70;font-size:12px}</style>
+  </defs>
+  <rect width="960" height="560" fill="#fbfcfe"/>
+  <rect class="b" x="30" y="30" width="190" height="62" rx="8"/><text class="t" x="125" y="56" text-anchor="middle">Browser / phone (PWA)</text><text class="m" x="125" y="76" text-anchor="middle">https + websocket</text>
+  <rect class="b" x="385" y="30" width="190" height="62" rx="8"/><text class="t" x="480" y="56" text-anchor="middle">mytrades.duckdns.org</text><text class="m" x="480" y="76" text-anchor="middle">moves on failover</text>
+  <rect class="b" x="740" y="30" width="190" height="62" rx="8"/><text class="t" x="835" y="56" text-anchor="middle">Your phone (ntfy)</text><text class="m" x="835" y="76" text-anchor="middle">alerts, no trade data</text>
+  <path class="l" d="M220 61H383"/>
+
+  <rect class="s" x="30" y="150" width="420" height="250" rx="10"/><text class="t" x="165" y="391">Server a (primary) · Oracle Always Free</text>
+  <rect class="b" x="50" y="192" width="170" height="54" rx="8"/><text class="t" x="135" y="215" text-anchor="middle">Caddy (HTTPS)</text><text class="m" x="135" y="234" text-anchor="middle">sends to the writable one</text>
+  <rect class="b p" x="260" y="192" width="170" height="54" rx="8"/><text class="t" x="345" y="215" text-anchor="middle">Gateway + supervisor</text><text class="m" x="345" y="234" text-anchor="middle">the only writer</text>
+  <rect class="b p" x="260" y="310" width="170" height="62" rx="8"/><text class="t" x="345" y="336" text-anchor="middle">data/journal.json …</text><text class="m" x="345" y="356" text-anchor="middle">fills are the truth</text>
+  <rect class="b" x="50" y="310" width="170" height="62" rx="8"/><text class="t" x="135" y="336" text-anchor="middle">Backup timer</text><text class="m" x="135" y="356" text-anchor="middle">hourly, age-encrypted</text>
+  <path class="l" d="M220 219H258"/><path class="l" d="M345 246V308"/><path class="l" d="M260 341H222"/>
+  <path class="l" d="M440 92C400 130 150 130 135 190"/>
+
+  <rect class="s" x="510" y="150" width="420" height="250" rx="10"/><text class="t" x="630" y="391">Server b (standby) · Oracle Always Free</text>
+  <rect class="b" x="740" y="192" width="170" height="54" rx="8"/><text class="t" x="825" y="215" text-anchor="middle">Caddy (HTTPS)</text><text class="m" x="825" y="234" text-anchor="middle">same configuration</text>
+  <rect class="b" x="530" y="192" width="170" height="54" rx="8"/><text class="t" x="615" y="215" text-anchor="middle">Gateway, read-only</text><text class="m" x="615" y="234" text-anchor="middle">on a throwaway copy</text>
+  <rect class="b" x="530" y="310" width="170" height="62" rx="8"/><text class="t" x="615" y="336" text-anchor="middle">data/replica/</text><text class="m" x="615" y="356" text-anchor="middle">every SHA-256 checked</text>
+  <path class="l" d="M740 219H702"/><path class="l" d="M615 310V248"/>
+  <path class="l" d="M430 341H528"/><text class="m" x="480" y="330" text-anchor="middle">copy</text>
+  <path class="l d" d="M528 206H432"/><text class="m" x="480" y="198" text-anchor="middle">watch 10 s</text>
+  <path class="l d" d="M700 200C735 150 790 130 830 94"/>
+
+  <rect class="b" x="30" y="460" width="190" height="66" rx="8"/><text class="t" x="125" y="487" text-anchor="middle">Oracle Object Storage</text><text class="m" x="125" y="507" text-anchor="middle">2 days · 30 days · 12 months</text>
+  <path class="l" d="M135 372V458"/>
+  <rect class="b" x="270" y="460" width="190" height="66" rx="8"/><text class="t" x="365" y="487" text-anchor="middle">Oracle API</text><text class="m" x="365" y="507" text-anchor="middle">stop the other VM (fence)</text>
+  <path class="l d" d="M560 372C540 430 470 440 420 458"/><text class="m" x="500" y="452">after 2 min</text>
+  <rect class="b" x="540" y="460" width="390" height="66" rx="8"/><text class="t" x="735" y="487" text-anchor="middle">GitHub Actions (or npm run deploy on the PC)</text><text class="m" x="735" y="507" text-anchor="middle">checks → standby → smoke → switch → smoke → other server</text>
+  <path class="l" d="M760 460V402"/>
+</svg>

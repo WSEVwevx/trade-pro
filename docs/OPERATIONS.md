@@ -1,7 +1,7 @@
 # Operations runbook
 
 Every phone alert names the section to read here. Commands run on the server over SSH unless marked
-**PC**. This file grows with each phase; sections marked *(planned)* are not built yet.
+**PC**. Open a server with **PC:** `ssh -i $HOME\.ssh\tradepro_admin ubuntu@mytrades-a.duckdns.org`.
 
 ## Backups
 
@@ -24,7 +24,7 @@ Every phone alert names the section to read here. Commands run on the server ove
 | --- | --- |
 | Back up now | `sudo systemctl start tradepro-backup && journalctl -u tradepro-backup -n 5` |
 | Check now | `sudo systemctl start tradepro-verify && journalctl -u tradepro-verify -n 5` |
-| Rebuild a journal from the newest backup (keeps the current one aside) | `cd /opt/tradepro/current && sudo -u tradepro bash -c 'set -a; . /etc/tradepro.env; node node_modules/tsx/dist/cli.mjs scripts/ops.ts restore --to /opt/tradepro/data'`, then `sudo systemctl restart tradepro` |
+| Rebuild a journal from the newest backup (keeps the current one aside) | `cd /opt/tradepro && sudo -u tradepro bash -c 'set -a; . /etc/tradepro.env; node node_modules/tsx/dist/cli.mjs scripts/ops.ts restore --to /opt/tradepro/data'`, then `sudo systemctl restart tradepro` |
 | **PC:** download and decrypt the newest backup | `npm run backup:pull` (with `TRADEPRO_BACKUP_PAR` and `TRADEPRO_BACKUP_IDENTITY_FILE` set) |
 
 ### Alert: "Trade Pro backup failed"
@@ -96,15 +96,97 @@ Sent by the other server (3 misses a minute apart) or by the hourly outside chec
    - If it is **Running** but unreachable, reboot it from the console.
 3. On the server: `systemctl status tradepro caddy`, then `journalctl -u tradepro -n 80`.
 
-### Alert: "Trade Pro failed over" *(fires once Phase 2 exists)*
+In two-server mode, if this was the primary, the standby takes over by itself (next section). If it was the
+standby, users notice nothing, but there is no safety net until it is back.
 
-The template is ready and tested (`npm run ops -- alert-test failover`). Nothing sends it until the two-server
-setup exists.
+## Two servers
 
-### Alert: "Trade Pro deploy failed" *(fires once Phase 3 exists)*
+**How it works** (decisions 96–102)
 
-The template is ready and tested. The deploy pipeline will send it when a release fails its health check and
-the previous version keeps running.
+- The primary sends every change to the standby at once. The standby checks it and keeps it in `data/replica/`.
+- The standby watches the primary every 10 s. After **2 minutes** without an answer it checks that it is itself
+  online, asks Oracle to stop the primary's VM, waits for Oracle to confirm it is stopped, promotes itself,
+  repoints the public name and alerts.
+- **It refuses to take over** if it cannot confirm the stop, has no data, or its copy may be old. Then you decide
+  (next alert).
+- A server that comes back joins as standby. Nothing needs doing.
+
+| Task | How |
+| --- | --- |
+| Who is primary, how far behind is the standby | **Settings → System → Servers**, or `https://<server>/status` |
+| What happened and when | **Settings → System → Servers**, or `sudo tail -20 /opt/tradepro/data/failover.log.jsonl` |
+| Hand over on purpose (seconds) | On the primary: `sudo systemctl restart tradepro`, or `sudo tradepro-receive --as-root role standby` |
+| Maintenance on the primary | `sudo systemctl stop tradepro` hands over first. Start it again afterwards |
+| Data from before a promotion | `/opt/tradepro/data/snapshots/pre-promote-…` (never deleted automatically) |
+| Data from before a deploy | `/opt/tradepro/data/snapshots/pre-deploy-…` (the 20 newest) |
+
+### Alert: "Trade Pro failed over"
+
+The standby is now the primary and is serving you. Nothing is urgent.
+
+1. Open the app and check that your last trades and fills are there. Replication is asynchronous: a fill written in the
+   last instant before a crash (around the lag shown in Servers) may be missing. If one is, it is on the old
+   server's disk in `/opt/tradepro/data/journal.json`, and your broker's statement has it: import it
+   (**Journal → Import**; duplicates are detected).
+2. **Before starting the old VM,** if a fill is missing, start it, SSH in and copy that `journal.json` aside. It rejoins
+   as standby and keeps its old data until it is promoted again, when a `pre-promote` snapshot is taken first.
+3. Start the old VM (Oracle console, or wait for the hourly outside check). It rejoins as standby within a minute.
+
+### Alert: "Trade Pro failover needs you"
+
+The other server does not answer and this one did not take over. The alert says why.
+
+1. **Try to bring the other server back first.** Oracle console → its VM → Start or Reboot. When it answers, both sort
+   themselves out and no data is at risk.
+2. **If it is gone for good or will be down for long:** make certain it is off. In the Oracle console its VM must say
+   **Stopped** or **Terminated**.
+3. Then, on this server: `sudo tradepro-receive --as-root role primary`
+   - *"its copy was last confirmed … before the primary failed"* or *"it was down for …"*: the newest fills may be only
+     on the other server's disk. Promoting loses nothing on that disk, but the app will miss them until you import
+     them from your broker.
+   - *"has no data yet"*: refuses even by hand. Restore a backup first (Backups, table above), then set the password.
+   - *"could not be confirmed stopped"*: if the site works, this server was the one cut off and nothing is wrong. Otherwise check the `tradepro-servers` dynamic group and the
+     `tradepro-backup-lifecycle` policy (**PC:** `npm run infra -- apply` repairs them).
+4. Point the public name at this server if it doesn't move by itself: **PC:** `npm run infra -- status` updates the server
+   names; for the public name use duckdns.org.
+
+**Never** promote a server while the other one might still be running. Two writers fork the journal.
+
+### Alert: "Trade Pro: both servers claimed primary"
+
+This should be impossible, so treat it as a bug. The newer one kept the role and the other stepped down at once.
+
+1. Read both logs: `sudo tail -40 /opt/tradepro/data/failover.log.jsonl` on each server.
+2. On the one that stepped down, copy `/opt/tradepro/data/journal.json` aside and compare its last fills with the app.
+   Import anything missing from your broker's statement.
+3. Keep both logs; they show which rule failed.
+
+### Alert: "Trade Pro deploy failed"
+
+The new release failed a check and was rolled back. The alert says at which step.
+
+1. *"Users were never on the new release"*: nothing to repair. Read the log (GitHub → Actions, or the terminal), fix, push.
+   A failed browser test has its screenshot in the run's `smoke-failure` artifact.
+2. *"Users were switched back"*: they were on it for the seconds between the switch and the public smoke test.
+3. *"ROLLBACK INCOMPLETE"*: do this now.
+   1. Open `https://<server>/status` for both servers. If one says **primary** and works, users are fine.
+   2. On the other: `sudo journalctl -u tradepro -n 80`, then
+      `sudo systemctl reset-failed tradepro && sudo systemctl restart tradepro`.
+   3. Go back one release by hand: `cat /var/lib/tradepro-releases/previous`, then
+      `sudo tradepro-receive --as-root activate <that id>`. It snapshots the data first.
+   4. If no server is primary after 2 minutes, follow "Trade Pro failover needs you".
+
+### GitHub issue: nightly test failed
+
+The issue has the failing step, the log tail and a link to the screenshots. The tests run on a throwaway CI server, so
+nothing live is affected. Reproduce on the **PC** with `npm run e2e` (set `E2E_URL` and `E2E_PASSWORD` for a test server).
+If only "live standby" failed, see "is down".
+
+### GitHub issue: chaos drill failed
+
+The report names the drill. Every drill undoes itself; check the standby with `https://<standby>/status`, and
+`sudo tradepro-receive --as-root drill report` there. If the network drill left it cut off, reboot the VM from the Oracle
+console: the firewall rule is not saved.
 
 ## Thresholds
 
@@ -206,7 +288,30 @@ limit is 250.
 - **Not arriving?** Use **Send a test**. If it reports "No device accepted the message", the device list shows the
   error. On iPhone, push only works from the home-screen app (iOS 16.4+), not from a Safari tab.
 
-## Planned sections
+<a id="measured"></a>
+## Measured
 
-- Failover between two servers *(Phase 2, planned)*
-- Deploy failed / rolled back *(Phase 3, planned)*
+**All of these are from one Windows PC** (Node 26, 21 November 2026 local time, `npm run twonode`, raw data in
+[twonode-report.json](twonode-report.json)): two real gateways, simulated prices, a paper order every 0.5 s, and stand-ins
+for Caddy, SSH, DuckDNS, ntfy and the cloud API. Real servers will be slower. Fill in the last column after your first
+live run.
+
+| Test | Result on the PC | Live |
+| --- | --- | --- |
+| Planned stop of the primary | Writes paused 2.2 s at most; 27 of 27 orders accepted; **0 fills lost** | not run |
+| Primary killed outright | Standby took over after **123 s** (2 min by design, then the stop is confirmed); **0 fills lost**; one order in flight at the kill got no answer; the old primary rejoined as standby | not run |
+| Standby's network cut for 150 s | 0 of 1,551 probes failed, 330 of 330 orders accepted; alert after **126 s**; the cut-off standby refused to act; copy caught up 386 = 386 | not run |
+| Replication lag | Median **37 ms**, 95th percentile 51 ms (70 copies; worst 150 s = the cut itself) | not run |
+| First deploy of a pair, then a normal deploy | 26 s and **21 s** (upload to done, no network or package install); 0 broken pages of 137; write pause 2.8 s and 2.5 s; 0 fills lost; one order in flight during a switch got no answer | not run |
+| Release that crashes on start | Rolled back after 63 s (60 s is the health-check wait); **0 broken pages of 156**, no switch, alert sent | not run |
+| Release with a broken page | Rolled back after 5 s; **0 broken pages of 40**, no switch, alert sent | not run |
+| Release that only breaks as primary | Caught by the public smoke test and switched back; **7 broken page loads of 62** (about 4 s); all orders accepted, 0 fills lost | not run |
+| Standby rebuilt empty, primary dies before the first copy | Never took over, never stopped the other server; copied everything (752 of 752 fills) once the primary was back | not run |
+| Old primary returns alone with old data | Never took over; alert sent; the server with the newer 792 fills resumed | not run |
+| Encrypted backup, verify, restore | about 0.5 s each, byte-identical (12 KB journal, local folder instead of Oracle) | not run |
+| Server rebuilt from scratch | not measurable here | not run |
+| Commit to production (target under 10 min) | not measurable here | not run |
+| Monthly bandwidth | *Estimate only:* about 2 MB per hour per open tab (measured earlier), plus the journal's size for every save sent to the standby. A 2 MB journal saved 200 times a day is about 16 GB a month of the 10 TB | not run |
+
+An order in flight at the instant of a switch can go unanswered: the app reconnects and shows the true state. Check it
+before sending the order again.

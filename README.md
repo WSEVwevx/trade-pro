@@ -113,10 +113,13 @@ leaves the server).
 
 ## Use it as a website (free)
 
-Trade Pro can run on a free always-on cloud server (Oracle Always Free or Google's e2-micro) at an HTTPS
-address such as `https://mytrades.duckdns.org`, so you can open it from any browser. A password is then
-mandatory. `npm run deploy:pack` builds the upload package; `deploy/setup.sh` sets up the server
-(Node, HTTPS via Caddy, auto-start). Step-by-step guide: [DEPLOY.md](docs/DEPLOY.md).
+Trade Pro can run on two free Oracle cloud servers at one HTTPS address such as `https://mytrades.duckdns.org`: one
+primary, one standby that takes over if it dies. Pushing to `main` tests and deploys it without interrupting users, backups
+are encrypted and restore-tested, and the phone is alerted when something needs you. One-time setup:
+[DEPLOY.md](docs/DEPLOY.md). When an alert comes: [OPERATIONS.md](docs/OPERATIONS.md). Security:
+[SECURITY.md](docs/SECURITY.md). **Built and rehearsed on a PC; not yet run on real servers** (see Known limitations).
+
+![Architecture](docs/architecture.svg)
 
 ## Architecture
 
@@ -138,8 +141,14 @@ server/      Gateway (Node + ws), binds to localhost (public mode: behind an HTT
   brokers/        Broker interface · PaperBroker (book sweeps, queue position, partial fills,
                   brackets/OCO, trailing, risk lockouts) · live slot
   macro.ts        Treasury yields, FOMC calendar, Fed releases
-  auth.ts         gateway password (scrypt hash, in-memory session tokens, per-address rate limit)
-deploy/      setup.sh — cloud server setup (Node, Caddy HTTPS, systemd service, firewall, DuckDNS)
+  auth.ts         password, passkeys, two-factor, sessions (hashes on disk), read-only smoke role, rate limits
+  repl.ts         two servers: replication, roles, failover, planned switchover   supervisor.ts  role-change restarts
+  ops/            metrics, watchdog, alerts, status page, encrypted backups
+             (pure logic for these: shared/ops/failover, repl, deploy, health · shared/infra)
+deploy/      infra/ (Oracle) · setup.sh (provisioner) · receiver.sh (deploy key's only command) · fence-oci.sh · chaos.sh
+scripts/     infra (servers) · deploy (blue-green) · chaos (drills) · twonode (local two-server rehearsal) · ops (backups)
+e2e/         Playwright: smoke (read-only, after every deploy) and the full nightly suite
+.github/     deploy on push · hourly outside check · nightly tests · weekly chaos drill · dependency updates
 src/         React client
   data/feed.ts    socket lifecycle, auto-reconnect + resync, clock sync, live bar building, sign-in
   chart/          ChartEngine (single-canvas renderer + interaction), indicator registry, panel
@@ -176,15 +185,28 @@ src/         React client
     Guardrail push covers the paper account only.
 - Bracket stops attach when the entry order is completely filled, not on each partial fill.
 - The password protects a single user. Exposing the gateway needs HTTPS: public mode refuses plain HTTP and
-  requires a password ([DEPLOY.md](docs/DEPLOY.md)). The setup script is written for Ubuntu and was syntax-checked and
-  tested piece by piece on Windows, not run end to end on a cloud VM.
+  requires a password ([DEPLOY.md](docs/DEPLOY.md)). The provisioner is written for Ubuntu and has not
+  run on a cloud VM (next point).
+- **Running itself on two servers: what is tested and what is not.** Tested on one Windows PC with two real gateways under
+  load, the real deploy script and simulated prices ([results](docs/OPERATIONS.md#measured)): planned stop, crash, network cut,
+  a rebuilt empty server, a stale old primary, and good, crashing and broken deploys with rollback. **Never run yet:**
+  - Anything on Oracle, Linux, systemd, real Caddy, real DuckDNS, or GitHub Actions. `setup.sh`, `receiver.sh`, `fence-oci.sh`,
+    `chaos.sh` and cloud-init are syntax-checked only; the Oracle planner is unit-tested against recorded API shapes; the
+    workflows are parsed, not run. The harness uses stand-ins for Caddy, SSH, DuckDNS, ntfy and fencing.
+  - The Oracle dynamic group and policy. Tenancies with identity domains may need the group created by hand.
+  - Rebuilding a server from scratch, real deploy and failover times, and monthly bandwidth on a real server.
+- Replication is asynchronous: a fill written in the last instant before a hard crash can be missing on the new primary.
+- If only the network between the two servers breaks, the standby stops a healthy primary and takes over: safe, but an
+  unnecessary switch.
+- If both servers fail within a minute of each other, or the copy may be old, nothing takes over by itself and the phone
+  alert asks you. A failover takes a bit over two minutes; browsers that cached the old address follow after the DNS change.
+- A failover drops the Tradovate session: sign in to it again.
 - Encrypted backups (`npm run ops`, [OPERATIONS.md](docs/OPERATIONS.md)) are tested end to end with a local
   folder as the store, including rebuilding a deleted data folder byte for byte. The Oracle Object Storage
   store is tested against a mock of its API only, and the systemd timers have not run on a server yet.
 - Security ([SECURITY.md](docs/SECURITY.md)): passkeys are tested against a software authenticator, not yet a real
   phone or Windows Hello. The automated security check ran against a local gateway; its HTTPS, open-port and
-  HSTS checks only run once the server is on the internet. Sessions are in memory, so a gateway restart signs
-  everyone out. The audit log shows tampering but cannot stop someone with root on the server.
+  HSTS checks only run once the server is on the internet. The audit log shows tampering but cannot stop someone with root on the server.
 - Self-healing and monitoring ([OPERATIONS.md](docs/OPERATIONS.md)) were tested on this PC:
   - The feed watchdog (3 restarts, then 1 alert, then recovery) is tested with a stalled fake feed.
   - The probe's give-up and peer-down alerts were tested against dead ports.
