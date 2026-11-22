@@ -1,0 +1,11 @@
+{
+ "sha256File": "9932d7fb4f6e9255ee001893afa656e9af195462590ffaa76dc4b74e2cbec85b",
+ "canonicalEqual": true,
+ "canonicalSha": "87d5052a92993035cebecaff4dd005067e3414635d3576fdee89b208ab8e1c26",
+ "fills": 2,
+ "trades": 1,
+ "net": 10.5,
+ "r": [
+  0.105
+ ]
+}
