@@ -1,0 +1,7 @@
+{
+  "compartment": "",
+  "profile": "DEFAULT",
+  "publicName": "mytrades.duckdns.org",
+  "nodeNames": { "a": "mytrades-a.duckdns.org", "b": "mytrades-b.duckdns.org" },
+  "sshPublicKey": ""
+}

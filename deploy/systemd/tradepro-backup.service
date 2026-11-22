@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=oneshot
 User=tradepro
 Group=tradepro
-WorkingDirectory=/opt/tradepro/current
+WorkingDirectory=/opt/tradepro
 EnvironmentFile=/etc/tradepro.env
 Environment=HOME=/opt/tradepro/data
 ExecStart=/usr/bin/node node_modules/tsx/dist/cli.mjs scripts/ops.ts backup

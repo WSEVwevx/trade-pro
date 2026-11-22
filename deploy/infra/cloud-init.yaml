@@ -1,0 +1,62 @@
+#cloud-config
+# Trade Pro server {{NODE}} ({{NODE_NAME}}), part of {{PUBLIC_NAME}}. Written by scripts/infra.ts.
+# Prepares a fresh Ubuntu 24.04 VM with no prompts: packages, swap, firewall, SSH hardening and a deploy-only
+# user. Trade Pro itself is installed by the first deploy (npm run deploy / GitHub Actions), which runs the
+# idempotent provisioner deploy/setup.sh.
+package_update: true
+package_upgrade: false
+packages: [curl, ca-certificates, gnupg, fail2ban, iptables-persistent, unattended-upgrades]
+
+swap:
+  filename: /swapfile
+  size: 1073741824
+
+users:
+  - default
+  # Deploy-only account: its key can run exactly one command (the receiver below), no shell, no forwarding.
+  - name: tpdeploy
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys:
+      - 'command="/usr/local/sbin/tradepro-receive",restrict {{DEPLOY_KEY}}'
+
+write_files:
+  - path: /etc/tradepro/node
+    permissions: '0644'
+    content: |
+      TRADEPRO_NODE={{NODE}}
+      TRADEPRO_NODE_NAME={{NODE_NAME}}
+      TRADEPRO_PEER_NAME={{PEER_NAME}}
+      TRADEPRO_PUBLIC_NAME={{PUBLIC_NAME}}
+  - path: /usr/local/sbin/tradepro-receive
+    permissions: '0755'
+    encoding: b64
+    content: {{RECEIVER_B64}}
+  - path: /etc/sudoers.d/tradepro-deploy
+    permissions: '0440'
+    content: |
+      # The deploy key may only activate a verified release (see /usr/local/sbin/tradepro-receive).
+      tpdeploy ALL=(root) NOPASSWD: /usr/local/sbin/tradepro-receive --as-root *
+  - path: /etc/ssh/sshd_config.d/10-tradepro.conf
+    permissions: '0644'
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin prohibit-password
+  - path: /etc/fail2ban/jail.d/tradepro.local
+    permissions: '0644'
+    content: |
+      [sshd]
+      enabled = true
+      maxretry = 5
+      findtime = 10m
+      bantime = 1h
+
+runcmd:
+  # Oracle's Ubuntu images reject everything but SSH in iptables: open 80 and 443, keep the rest.
+  - [sh, -c, 'for p in 443 80; do iptables -C INPUT -p tcp -m state --state NEW --dport $p -j ACCEPT 2>/dev/null || iptables -I INPUT 5 -p tcp -m state --state NEW --dport $p -j ACCEPT; done; netfilter-persistent save']
+  - [sh, -c, 'install -d -m 0755 -o tpdeploy -g tpdeploy /var/lib/tradepro-releases']
+  - [sh, -c, 'sshd -t && (systemctl reload ssh || systemctl reload sshd) || rm -f /etc/ssh/sshd_config.d/10-tradepro.conf']
+  - [systemctl, enable, --now, fail2ban]
+  # Fencing: the other server may stop this VM only through the OCI API with its instance principal (see
+  # deploy/fence-oci.sh and the tradepro-fence policy). Nothing to do here; the OCI CLI comes with the first deploy.

@@ -14,6 +14,7 @@ backups-*/
 *.pem
 *.age
 deploy/target.json
+deploy/infra/infra.json
 .claude/settings.local.json
 
 # Editor / OS noise
@@ -21,3 +22,7 @@ deploy/target.json
 Thumbs.db
 *.log
 release.json
+/.twonode/
+/e2e-report/
+/e2e-results/
+/chaos-report.md
