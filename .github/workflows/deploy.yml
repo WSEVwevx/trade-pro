@@ -1,0 +1,89 @@
+# Every push to main: checks → release → zero-downtime deploy → smoke test → rollback + ntfy on any failure.
+# Pull requests run the checks only. The steps are scripts/deploy.ts, the same as `npm run deploy` on Windows.
+#
+# Repository variables:  TRADEPRO_PUBLIC_NAME, TRADEPRO_NODE_A, TRADEPRO_NODE_B (the DuckDNS names),
+#                        TRADEPRO_KNOWN_HOSTS (the servers' SSH host keys: contents of ~/.tradepro/known_hosts)
+# Repository secrets:    TRADEPRO_DEPLOY_KEY (~/.ssh/tradepro_deploy), TRADEPRO_REPL_KEY, TRADEPRO_SMOKE_KEY,
+#                        TRADEPRO_NTFY_TOPIC, TRADEPRO_DUCKDNS_TOKEN, TRADEPRO_BACKUP_PAR, TRADEPRO_BACKUP_RECIPIENT
+# docs/DEPLOY.md lists the exact `gh secret set` / `gh variable set` commands. Without TRADEPRO_PUBLIC_NAME the
+# deploy job is skipped and only the checks run.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write # the GitHub release with the changelog entry
+
+concurrency:
+  group: ${{ github.event_name != 'pull_request' && 'deploy-production' || format('check-{0}', github.ref) }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test -- --reporter=dot
+      - name: Build
+        run: npm run build
+      - name: Security audit (production dependencies, high and critical)
+        run: npm audit --omit=dev --audit-level=high
+      - name: Bundle-size budget (fails on more than 10 % growth)
+        run: npm run budget
+      - name: Release package (content-hashed)
+        run: node scripts/pack-deploy.mjs && sha256sum deploy-out/tradepro-deploy.tar.gz
+      - uses: actions/upload-artifact@v4
+        with: { name: release, path: deploy-out/tradepro-deploy.tar.gz, retention-days: 7 }
+
+  deploy:
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.TRADEPRO_PUBLIC_NAME != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CI: 'true'
+      TRADEPRO_PUBLIC_NAME: ${{ vars.TRADEPRO_PUBLIC_NAME }}
+      TRADEPRO_NODE_A: ${{ vars.TRADEPRO_NODE_A }}
+      TRADEPRO_NODE_B: ${{ vars.TRADEPRO_NODE_B }}
+      TRADEPRO_KNOWN_HOSTS: ${{ vars.TRADEPRO_KNOWN_HOSTS }}
+      TRADEPRO_REPL_KEY: ${{ secrets.TRADEPRO_REPL_KEY }}
+      TRADEPRO_SMOKE_KEY: ${{ secrets.TRADEPRO_SMOKE_KEY }}
+      TRADEPRO_NTFY_TOPIC: ${{ secrets.TRADEPRO_NTFY_TOPIC }}
+      TRADEPRO_DUCKDNS_TOKEN: ${{ secrets.TRADEPRO_DUCKDNS_TOKEN }}
+      TRADEPRO_BACKUP_PAR: ${{ secrets.TRADEPRO_BACKUP_PAR }}
+      TRADEPRO_BACKUP_RECIPIENT: ${{ secrets.TRADEPRO_BACKUP_RECIPIENT }}
+      TRADEPRO_PREV_COMMIT: ${{ github.event.before }}
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - uses: actions/download-artifact@v4
+        with: { name: release, path: deploy-out }
+      - name: Deploy key
+        env: { KEY: '${{ secrets.TRADEPRO_DEPLOY_KEY }}' }
+        run: install -m 700 -d ~/.ssh && printf '%s\n' "$KEY" > ~/.ssh/tradepro_deploy && chmod 600 ~/.ssh/tradepro_deploy
+      - name: Blue-green deploy with smoke tests (rolls back and alerts on failure)
+        run: npx tsx scripts/deploy.ts --skip-checks --release deploy-out/tradepro-deploy.tar.gz
+      - name: GitHub release with the changelog entry
+        if: success()
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          id=$(sha256sum deploy-out/tradepro-deploy.tar.gz | cut -c1-12)
+          gh release create "release-$id" deploy-out/tradepro-deploy.tar.gz --target "$GITHUB_SHA" --title "Release $id" --notes-file deploy-out/CHANGES.md
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: smoke-failure, path: e2e-results, if-no-files-found: ignore, retention-days: 14 }

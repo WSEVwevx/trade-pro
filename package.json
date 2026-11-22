@@ -16,7 +16,13 @@
     "deploy:pack": "npm run build && node scripts/pack-deploy.mjs",
     "ops": "tsx scripts/ops.ts",
     "backup:pull": "tsx scripts/ops.ts pull",
-    "security-check": "tsx scripts/security-check.ts"
+    "security-check": "tsx scripts/security-check.ts",
+    "infra": "tsx scripts/infra.ts",
+    "twonode": "tsx scripts/twonode.ts",
+    "deploy": "tsx scripts/deploy.ts",
+    "budget": "tsx scripts/deploy.ts --budget",
+    "chaos": "tsx scripts/chaos.ts",
+    "e2e": "playwright test -c e2e/playwright.config.ts e2e/full.spec.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",
@@ -33,6 +39,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@types/node": "^26.6.6",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.0",
