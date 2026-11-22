@@ -25,11 +25,19 @@ export interface OpsDeps {
   dataDir: string; rootDir: string; hub: MarketHub; metrics: Metrics; alerter: Alerter;
   feedId: () => string; busy: () => boolean; restartFeed: () => Promise<void>;
   clients: () => number; publicHost: string | null; log: (type: string, detail: Record<string, unknown>) => void;
+  /** Two-server mode: this server's current role, and the replication details for the admin page. */
+  role?: () => string; repl?: () => unknown;
 }
 
-interface Deploy { version: string; at: number | null; source: string }
+interface Deploy { version: string; at: number | null; source: string; /** Content hash of the installed release (deploy/setup.sh --release). */ release?: string }
 /** What is running: release.json written by `npm run deploy:pack`, else the git commit, else the build time of dist/. */
 export function readDeploy(root: string): Deploy {
+  const d = readDeployBase(root);
+  // RELEASE is written by deploy/setup.sh. TRADEPRO_RELEASE_ID stands in for it in the local two-server harness.
+  try { const id = process.env.TRADEPRO_RELEASE_ID || readFileSync(path.join(root, 'RELEASE'), 'utf8').trim(); if (/^[0-9a-f]{64}$/.test(id)) d.release = id; } catch { /* not installed by a release */ }
+  return d;
+}
+function readDeployBase(root: string): Deploy {
   try { const r = JSON.parse(readFileSync(path.join(root, 'release.json'), 'utf8')) as { commit?: string; builtAt?: string }; if (r.commit) return { version: r.commit.includes('+') ? r.commit : r.commit.slice(0, 7), at: r.builtAt ? Date.parse(r.builtAt) : null, source: 'release package' }; } catch { /* not a packaged release */ }
   try {
     const out = execFileSync('git', ['log', '-1', '--format=%h %cI'], { cwd: root, timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
@@ -42,7 +50,7 @@ export function readDeploy(root: string): Deploy {
 
 export function createOps(d: OpsDeps) {
   const server = (process.env.TRADEPRO_SERVER_NAME?.trim() || os.hostname().split('.')[0]).slice(0, 40);
-  const role = (process.env.TRADEPRO_ROLE?.trim() || 'single server').slice(0, 40);
+  const roleOf = () => (d.role?.() ?? process.env.TRADEPRO_ROLE?.trim() ?? 'single server').slice(0, 40);
   const deploy = readDeploy(d.rootDir);
   const loop = monitorEventLoopDelay({ resolution: 20 }); loop.enable();
 
@@ -115,7 +123,7 @@ export function createOps(d: OpsDeps) {
     if (cached && now - cached.at < 5000) return cached.doc;
     const p = d.hub.provider.info();
     const doc = publicStatus({
-      now, server, role, startedAt: d.metrics.startedAt, hostUptimeS: os.uptime(),
+      now, server, role: roleOf(), startedAt: d.metrics.startedAt, hostUptimeS: os.uptime(),
       responseMs: d.metrics.responseMs(now),
       feed: { name: p.name, status: p.status, simulated: d.hub.provider.simulated, delayed: d.hub.provider.caps.delayMs > 0, lastData: d.hub.alive(), ok: feedState(now).ok },
       deploy, backup: await backupView(), cert, watchdog: watchdogView(),
@@ -130,7 +138,7 @@ export function createOps(d: OpsDeps) {
     const day30 = [] as { t: number; req: number; err: number; bytes: number; avgMs: number }[];
     for (let i = 0; i < day.length; i += 30) { const t = totals(day.slice(i, i + 30)); day30.push({ t: day[i].t, req: t.req, err: t.err, bytes: t.bytes, avgMs: Math.round(t.avgMs * 10) / 10 }); }
     return {
-      now, status: await status(now), system: await systemInfo(d.dataDir),
+      now, status: await status(now), system: await systemInfo(d.dataDir), repl: d.repl?.() ?? null,
       eventLoopMs: { p50: Math.round(loop.percentile(50) / 1e5) / 10, p99: Math.round(loop.percentile(99) / 1e5) / 10, max: Math.round(loop.max / 1e5) / 10 },
       clients: d.clients(),
       bandwidth: { month: d.metrics.bandwidth.month, bytes: d.metrics.bandwidth.bytes, allowance: FREE_EGRESS_BYTES, share: d.metrics.bandwidth.bytes / FREE_EGRESS_BYTES },

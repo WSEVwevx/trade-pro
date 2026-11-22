@@ -54,7 +54,8 @@ export class JournalStore {
     if (!isSym(f.symbol) || this.doc.fills.some((x) => x.id === f.id && x.account === f.account)) return;
     this.doc.fills.push({ id: f.id, account: f.account, symbol: f.symbol, contract: opts.contract ?? rollInfo(f.symbol, f.t).contract, side: f.side, qty: f.qty, price: f.price, t: f.t, commission: opts.feesFromSchedule ? undefined : f.commission, source: opts.source, simulated: opts.simulated });
     this.freezeClosed('at-close');
-    this.save(); this.invalidate();
+    // A fill is written at once (not debounced), so it reaches disk and the standby within milliseconds.
+    void this.saveNow().catch((e) => console.error('[journal] save failed', e)); this.invalidate();
   }
 
   private seenProtective = new Set<string>();
@@ -243,11 +244,20 @@ export class JournalStore {
     return name;
   }
 
-  private async saveNow(): Promise<void> {
+  /** Write any pending change now (before a restart, a switchover or a stop). */
+  async flush(): Promise<void> { if (this.timer) await this.saveNow(); else await this.writing.catch(() => undefined); }
+
+  private writing: Promise<void> = Promise.resolve();
+  /** Writes are serialized: two saves never race on the same temporary file. */
+  private saveNow(): Promise<void> {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    await fs.mkdir(this.dir, { recursive: true });
-    await fs.writeFile(this.file + '.tmp', JSON.stringify(this.doc));
-    await fs.rename(this.file + '.tmp', this.file);
+    const next = this.writing.catch(() => undefined).then(async () => {
+      await fs.mkdir(this.dir, { recursive: true });
+      await fs.writeFile(this.file + '.tmp', JSON.stringify(this.doc));
+      await fs.rename(this.file + '.tmp', this.file);
+    });
+    this.writing = next;
+    return next;
   }
 
   trades(): JournalTradeV2[] {
@@ -264,10 +274,9 @@ export class JournalStore {
 
   private save(): void {
     if (this.timer) return;
-    this.timer = setTimeout(async () => {
+    this.timer = setTimeout(() => {
       this.timer = null;
-      try { await fs.mkdir(this.dir, { recursive: true }); await fs.writeFile(this.file + '.tmp', JSON.stringify(this.doc)); await fs.rename(this.file + '.tmp', this.file); }
-      catch (e) { console.error('[journal] save failed', e); }
+      this.saveNow().catch((e) => console.error('[journal] save failed', e));
     }, 300);
   }
 

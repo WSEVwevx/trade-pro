@@ -7,8 +7,15 @@ import { feed } from '../data/feed';
 import { Seg } from '../ui/bits';
 
 interface Point { t: number; req: number; err: number; bytes: number; avgMs: number }
+interface Repl {
+  node: string; role: string; epoch: number; writable: boolean; peerConfigured: boolean;
+  peer: { ok: boolean; role?: string; epoch?: number; error?: string } | null;
+  lag: { p50: number | null; p95: number | null; max: number | null; n: number; lastAckAgoMs?: number | null };
+  lastPushError: string | null; fencing: boolean; dns: boolean; peerDownSince: number | null;
+  log: { t: string; node: string; role: string; epoch: number; text: string }[];
+}
 interface Admin {
-  now: number; since: number; clients: number;
+  now: number; since: number; clients: number; repl: Repl | null;
   status: { overall: 'ok' | 'degraded'; problems: string[]; server: { name: string; role: string; uptimeS: number; hostUptimeS: number }; responseMs: { p50: number | null; p95: number | null; samples: number }; feed: { name: string; status: string; simulated: boolean; lastDataAgeS: number | null }; deploy: { version: string; at: string | null; source: string }; backup: { lastAt: string | null; verifiedAt: string | null; verifyOk: boolean | null }; cert: { daysLeft: number | null } };
   system: { host: string; platform: string; node: string; cores: number; load: number[]; memory: { totalMb: number; freeMb: number; rssMb: number; heapMb: number }; disk: { totalGb: number; freeGb: number; used: number } | null };
   eventLoopMs: { p50: number; p99: number; max: number };
@@ -78,6 +85,37 @@ function Bars({ title, points, value, fmt, color = 'var(--accent)', step }: { ti
           {hover !== null && <rect x={hover * bw} y={0} width={bw} height={H} fill="var(--text)" opacity={0.06} />}
         </svg>
         <div className="row src" style={{ marginTop: 2 }}><span>{n ? hm(points[0].t) : ''}</span><span className="sp" /><span>{n ? hm(points[n - 1].t) : ''}</span></div>
+      </div>
+    </div>
+  );
+}
+
+const ms = (v: number | null | undefined) => (v == null ? '—' : v < 1000 ? `${Math.round(v)} ms` : `${(v / 1000).toFixed(1)} s`);
+/** Two-server mode: who is primary, how far behind the standby is, and what the failover logic last did. */
+function Servers({ r }: { r: Repl }) {
+  const other = r.node === 'a' ? 'b' : 'a';
+  const tone = (role?: string) => (role === 'primary' ? 'ok' : role === 'standby' ? '' : 'bad');
+  return (
+    <div className="card"><div className="card-h" style={{ gap: 8 }}><h3 style={{ margin: 0, fontSize: 13 }}>Servers</h3><span className="sp" /><span className="src">replication and failover, as seen by server {r.node}</span></div>
+      <div className="card-b col" style={{ gap: 8 }}>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <span className={`chip ${tone(r.role)}`}>SERVER {r.node.toUpperCase()} · {r.role.toUpperCase()}</span>
+          {r.peer?.ok ? <span className={`chip ${tone(r.peer.role)}`}>SERVER {other.toUpperCase()} · {String(r.peer.role).toUpperCase()}</span>
+            : <span className="chip bad">SERVER {other.toUpperCase()} · NOT ANSWERING{r.peer?.error ? ` (${r.peer.error})` : ''}</span>}
+          <span className="src">epoch {r.epoch} · fencing {r.fencing ? 'set up' : 'NOT set up'} · DNS repoint {r.dns ? 'set up' : 'NOT set up'}</span>
+        </div>
+        {r.role === 'primary' && (
+          <span className="src" style={{ whiteSpace: 'normal' }}>
+            Replication lag (time from a change here to the standby confirming it, last {r.lag.n} copies): median {ms(r.lag.p50)}, 95th percentile {ms(r.lag.p95)}, worst {ms(r.lag.max)}.
+            {r.lastPushError ? ` Last copy FAILED: ${r.lastPushError}.` : ''}
+          </span>
+        )}
+        {r.peerDownSince && <div className="banner warn" role="status">▲ Server {other} has not answered since {new Date(r.peerDownSince).toLocaleTimeString()}{r.role === 'standby' ? ' — this server takes over after 2 minutes, once the other is confirmed stopped.' : ' — replication is paused.'}</div>}
+        {r.log.length > 0 && (
+          <table className="grid"><thead><tr><th>When</th><th>Role</th><th>What happened</th></tr></thead>
+            <tbody>{[...r.log].reverse().map((l, i) => <tr key={i}><td className="mono">{l.t.replace('T', ' ').slice(5, 19)}</td><td>{l.role} · e{l.epoch}</td><td style={{ whiteSpace: 'normal' }}>{l.text}</td></tr>)}</tbody></table>
+        )}
+        <span className="src" style={{ whiteSpace: 'normal' }}>From this server’s failover log (failover.log.jsonl). Measured by the gateway, not estimated.</span>
       </div>
     </div>
   );
@@ -169,6 +207,7 @@ export function System() {
       )}
       <span className="src" style={{ whiteSpace: 'normal' }}>Measured inside the gateway since {when(d.since)}. Charts restart empty when the gateway restarts; the month’s bandwidth total is saved to disk every minute.</span>
 
+      {d.repl?.peerConfigured && <Servers r={d.repl} />}
       <div className="cards" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))' }}>
         <div className="card"><div className="card-h"><h3 style={{ margin: 0, fontSize: 13 }}>Self-healing</h3></div>
           <div className="card-b col" style={{ gap: 8 }}>

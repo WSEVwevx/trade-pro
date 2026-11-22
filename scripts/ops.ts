@@ -39,6 +39,15 @@ const host = os.hostname().split('.')[0];
 const notify = notifierFrom(env);
 const kb = (n: number) => `${(n / 1024).toFixed(1)} KB`;
 
+/** Two-server mode: backups are taken on the primary only (the standby's copy is the same data, later). */
+async function standbySkip(what: string): Promise<boolean> {
+  try {
+    const r = JSON.parse(await fs.readFile(path.join(DATA, 'role.json'), 'utf8')) as { role?: string };
+    if (r.role && r.role !== 'primary') { console.log(`This server is the ${r.role}: ${what} runs on the primary only. Skipped.`); return true; }
+  } catch { /* single server: no role file */ }
+  return false;
+}
+
 async function main() {
   switch (cmd) {
     case 'keygen': {
@@ -53,6 +62,7 @@ async function main() {
       return;
     }
     case 'backup': {
+      if (await standbySkip('the backup')) return;
       const store = storeFrom(env, DATA);
       try {
         const r = await runBackup({ dataDir: DATA, store, recipient: need('TRADEPRO_BACKUP_RECIPIENT'), host });
@@ -65,6 +75,7 @@ async function main() {
       return;
     }
     case 'verify': {
+      if (await standbySkip('the restore check')) return;
       const store = storeFrom(env, DATA);
       const v = await verifyLatest({ dataDir: DATA, store, identity: await readIdentity(need('TRADEPRO_BACKUP_IDENTITY_FILE')) });
       if (v.ok) { console.log(`Verified ${v.name}: decrypts, validates and matches the journal it was taken from.`); return; }

@@ -3,7 +3,7 @@ import { createHash, createHmac, generateKeyPairSync, randomBytes, sign, type Ke
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { Auth } from '../server/auth';
+import { Auth, sessionKey } from '../server/auth';
 import { AuditLog } from '../server/security/audit';
 import { Passkeys } from '../server/security/passkeys';
 import { totp, unbase32 } from '../shared/security/core';
@@ -145,7 +145,7 @@ describe('sessions', () => {
     const list = a.listSessions();
     expect(list.map((s) => s.device)).toEqual(['Chrome on Windows', 'Safari on iOS']);
     expect(JSON.stringify(list)).not.toContain(t1);
-    expect(a.revoke(list[1].id)).toBe(t1);
+    expect(a.revoke(list[1].id)).toBe(sessionKey(t1));
     expect(a.valid(t1)).toBe(false);
     expect(a.valid(t2, undefined, 3000)).toBe(true);
     a.logout(t2);
@@ -160,6 +160,22 @@ describe('sessions', () => {
     expect(r.ok).toBe(true);
     expect(a.valid(t)).toBe(false);
     expect(a.valid(r.token)).toBe(true);
+  });
+});
+
+describe('persisted sessions', () => {
+  it('survive a restart, are stored only as hashes, and die with a server-side password reset', async () => {
+    const d = dir(); const a = new Auth(d); a.reset('password123');
+    const t = a.login('password123', 'x').token!;
+    await new Promise((r) => setTimeout(r, 120));
+    const file = readFileSync(path.join(d, 'sessions.json'), 'utf8');
+    expect(file).not.toContain(t);
+    expect(file).toContain(sessionKey(t));
+    const b = new Auth(d);
+    expect(b.valid(t)).toBe(true);
+    // `npm run set-password` runs in another process, followed by the service restart the docs require.
+    new Auth(d).reset('another-password-1');
+    expect(new Auth(d).valid(t)).toBe(false);
   });
 });
 
@@ -182,5 +198,23 @@ describe('audit log', () => {
     const v = new AuditLog(d).verify();
     expect(v.ok).toBe(false);
     expect(v.problem).toMatch(/line 2/);
+  });
+});
+
+describe('smoke-test sign-in (deploy pipeline)', () => {
+  const KEY = 'k'.repeat(40);
+  it('is off without a long key, and read-only when on', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'tp-smoke-'));
+    const off = new Auth(dir, { smokeKey: 'short' });
+    off.setPassword(undefined, 'correct horse battery staple');
+    expect(off.smokeLogin('short').ok).toBe(false);
+    const on = new Auth(dir, { smokeKey: KEY });
+    expect(on.smokeLogin('x'.repeat(40)).ok).toBe(false);
+    const r = on.smokeLogin(KEY);
+    expect(r.ok).toBe(true);
+    expect(on.valid(r.token)).toBe(true);
+    expect(on.readOnly(r.token)).toBe(true);
+    const p = on.login('correct horse battery staple');
+    expect(on.readOnly(p.token)).toBe(false);
   });
 });

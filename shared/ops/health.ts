@@ -113,7 +113,7 @@ export function addBytes(b: Bandwidth, now: number, n: number): Bandwidth {
 export const certDaysLeft = (validTo: number, now: number) => Math.floor((validTo - now) / DAY);
 
 // ── Alerts ───────────────────────────────────────────────────────────────
-export type AlertKey = 'server-down' | 'failover' | 'deploy-failed' | 'backup-failed' | 'backup-check-failed' | 'disk' | 'cert' | 'bandwidth' | 'gave-up' | 'recovered';
+export type AlertKey = 'server-down' | 'failover' | 'failover-blocked' | 'split-brain' | 'deploy-failed' | 'backup-failed' | 'backup-check-failed' | 'disk' | 'cert' | 'bandwidth' | 'gave-up' | 'recovered';
 export type Level = 'info' | 'warn' | 'urgent';
 export interface Alert { key: AlertKey; title: string; message: string; level: Level }
 
@@ -126,6 +126,10 @@ export const ALERTS = {
     message: `${server} is not answering (${detail}). If Oracle stopped it, the hourly outside check starts it again; otherwise follow docs/OPERATIONS.md "Server down".` }),
   failover: (from: string, to: string): Alert => ({ key: 'failover', level: 'warn', title: 'Trade Pro failed over',
     message: `${from} stopped answering, so ${to} took over and is now serving the app. Nothing to do now; check ${from} later (docs/OPERATIONS.md "Failover").` }),
+  failoverBlocked: (why: string): Alert => ({ key: 'failover-blocked', level: 'urgent', title: 'Trade Pro failover needs you',
+    message: `${why} Follow docs/OPERATIONS.md "Failover blocked".` }),
+  splitBrain: (why: string): Alert => ({ key: 'split-brain', level: 'urgent', title: 'Trade Pro: both servers claimed primary',
+    message: `${why} One stepped down automatically; follow docs/OPERATIONS.md "Both servers primary" to check no fill was lost.` }),
   deployFailed: (version: string, why: string): Alert => ({ key: 'deploy-failed', level: 'urgent', title: 'Trade Pro deploy failed',
     message: `Deploy of ${version} failed (${why}) and the previous version is still running. Check the GitHub Actions log before pushing again.` }),
   backupFailed: (why: string): Alert => ({ key: 'backup-failed', level: 'urgent', title: 'Trade Pro backup failed',
@@ -149,6 +153,12 @@ export const CERT_ALERT_DAYS = 14;
 export const BANDWIDTH_ALERT = 0.5;
 /** A repeating condition re-alerts at most once a day; a cleared condition re-arms at once. */
 export const REALERT_AFTER = DAY;
+/**
+ * Incidents: the sender already reports each one once, so a second one the same day is a NEW incident and must get
+ * through. The short cooldown only stops a tight loop (the daily cap stops a slow one).
+ */
+export const INCIDENT_KEYS: readonly AlertKey[] = ['server-down', 'failover', 'failover-blocked', 'split-brain', 'deploy-failed'];
+export const INCIDENT_COOLDOWN = 10 * MIN;
 /** Hard cap on phone alerts per rolling day (ntfy's free limit is 250 per visitor per day). */
 export const DAILY_ALERT_CAP = 30;
 
@@ -177,7 +187,7 @@ export function gate(state: AlertState, candidates: Alert[], firing: AlertKey[] 
   const send: Alert[] = []; const dropped: Alert[] = [];
   for (const a of candidates) {
     const prev = last[a.key];
-    const cooled = a.key === 'recovered' || prev === undefined || now - prev >= REALERT_AFTER;
+    const cooled = a.key === 'recovered' || prev === undefined || now - prev >= (INCIDENT_KEYS.includes(a.key) ? INCIDENT_COOLDOWN : REALERT_AFTER);
     if (!cooled) continue;
     if (sent.length >= DAILY_ALERT_CAP) { dropped.push(a); continue; }
     send.push(a); sent.push(now); last[a.key] = now;
@@ -190,7 +200,7 @@ export interface StatusInput {
   now: number; server: string; role: string; startedAt: number; hostUptimeS: number;
   responseMs: { p50: number | null; p95: number | null; samples: number };
   feed: { name: string; status: string; simulated: boolean; delayed: boolean; lastData: number; ok: boolean };
-  deploy: { version: string; at: number | null; source: string };
+  deploy: { version: string; at: number | null; source: string; release?: string };
   backup: { lastAt: number | null; verifiedAt: number | null; verifyOk: boolean | null };
   cert: { validTo: number | null; checkedAt: number | null; error: string };
   watchdog: Record<string, { restarts: number; paused: boolean }>;
@@ -217,7 +227,7 @@ export function publicStatus(s: StatusInput) {
     server: { name: s.server, role: s.role, uptimeS: Math.round((s.now - s.startedAt) / 1000), hostUptimeS: Math.round(s.hostUptimeS) },
     responseMs: s.responseMs,
     feed: { name: s.feed.name, status: s.feed.status, simulated: s.feed.simulated, delayed: s.feed.delayed, lastDataAgeS: s.feed.lastData ? Math.round((s.now - s.feed.lastData) / 1000) : null },
-    deploy: { version: s.deploy.version, at: s.deploy.at ? new Date(s.deploy.at).toISOString() : null, source: s.deploy.source },
+    deploy: { version: s.deploy.version, at: s.deploy.at ? new Date(s.deploy.at).toISOString() : null, source: s.deploy.source, ...(s.deploy.release ? { release: s.deploy.release } : {}) },
     backup: { lastAt: s.backup.lastAt ? new Date(s.backup.lastAt).toISOString() : null, verifiedAt: s.backup.verifiedAt ? new Date(s.backup.verifiedAt).toISOString() : null, verifyOk: s.backup.verifyOk },
     cert: { daysLeft: certDays, validTo: s.cert.validTo ? new Date(s.cert.validTo).toISOString() : null, checkedAt: s.cert.checkedAt ? new Date(s.cert.checkedAt).toISOString() : null, checked: s.cert.checkedAt !== null && !s.cert.error },
   };

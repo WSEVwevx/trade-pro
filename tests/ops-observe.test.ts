@@ -90,3 +90,23 @@ describe('status page', () => {
     expect(html).toContain('All systems normal');
   });
 });
+
+describe('undelivered alerts', () => {
+  it('are kept across a restart and sent once the network is back', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'tp-alert-'));
+    let online = false; const got: string[] = [];
+    const n = { send: async (title: string) => { if (online) got.push(title); return online; } };
+    const t = Date.UTC(2026, 10, 21);
+    const a = { key: 'failover-blocked' as const, title: 'needs you', message: 'm', level: 'urgent' as const };
+    await new Alerter(dir, n, () => t).raise([a]);
+    const again = new Alerter(dir, n, () => t + 5 * 60_000);
+    await again.retry(); expect(got).toEqual([]);
+    online = true;
+    await again.retry(); expect(got).toEqual(['needs you']);
+    expect(again.recent[0].delivered).toBe(true);
+    await again.retry(); expect(got).toHaveLength(1);
+    // Without a topic nothing is queued.
+    const off = new Alerter(mkdtempSync(path.join(os.tmpdir(), 'tp-alert-')), { off: true, send: async () => false }, () => t);
+    await off.raise([a]); await off.retry();
+  });
+});

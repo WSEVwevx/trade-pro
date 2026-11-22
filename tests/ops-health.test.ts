@@ -123,6 +123,12 @@ describe('alert gate', () => {
     st = gate(st, [], [], T0 + MIN).state;
     expect(gate(st, [ALERTS.gaveUp('feed', 'x')], null, T0 + 2 * MIN).send).toHaveLength(0);
   });
+  it('a second incident the same day gets through; a tight loop does not', () => {
+    const a = ALERTS.failoverBlocked('x');
+    let r = gate(freshAlertState(), [a], null, T0); expect(r.send).toHaveLength(1);
+    r = gate(r.state, [a], null, T0 + 5 * MIN); expect(r.send).toHaveLength(0);
+    r = gate(r.state, [a], null, T0 + 11 * MIN); expect(r.send).toHaveLength(1);
+  });
   it('caps alerts per rolling day', () => {
     let st = freshAlertState();
     let sent = 0; let dropped = 0;
@@ -149,6 +155,11 @@ describe('public status', () => {
     expect(s.feed.lastDataAgeS).toBe(10);
     expect(s.cert.daysLeft).toBe(60);
     expect(JSON.stringify(s)).not.toMatch(/1\.2\.3\.4|clients/);
+  });
+  it('reports the release id when there is one (the deploy checks it)', () => {
+    const release = 'a'.repeat(64);
+    expect(publicStatus({ ...input, deploy: { ...input.deploy, release } }).deploy).toMatchObject({ release });
+    expect(publicStatus(input).deploy).not.toHaveProperty('release');
   });
   it('lists every problem in plain words', () => {
     const s = publicStatus({ ...input, feed: { ...input.feed, ok: false }, backup: { lastAt: T0 - 3 * HOUR, verifiedAt: T0, verifyOk: false }, cert: { validTo: T0 + 3 * DAY, checkedAt: T0, error: '' }, watchdog: { 'market data': { restarts: 3, paused: true } } });

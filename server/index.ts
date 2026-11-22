@@ -23,7 +23,8 @@ import type { GuardEnv } from '../shared/guard';
 import { CoachService } from './coach';
 import type { CoachKind } from '../shared/coach/schema';
 import { tradingDate } from '../shared/journal/spec';
-import { Auth, sessionId } from './auth';
+import { Auth, sessionId, sessionKey } from './auth';
+import { Replication, replOptionsFromEnv } from './repl';
 import { AuditLog } from './security/audit';
 import { Passkeys } from './security/passkeys';
 import QRCode from 'qrcode';
@@ -38,11 +39,21 @@ import { STATUS_HEADERS, createOps, statusHtml } from './ops/observe';
 import { PushService, idOf, sanitizeSub } from './push';
 import { AlertEngine } from './alertEngine';
 import { sanitizeRules, type GuardState } from '../shared/alerts';
+import { ALERTS } from '../shared/ops/health';
 
 // Settings were renamed from KESTREL_* to TRADEPRO_*; the old names still work.
 for (const [k, v] of Object.entries(process.env)) if (k.startsWith('KESTREL_') && process.env[`TRADEPRO_${k.slice(8)}`] === undefined) process.env[`TRADEPRO_${k.slice(8)}`] = v;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DATA = process.env.TRADEPRO_DATA ? path.resolve(process.env.TRADEPRO_DATA) : path.join(ROOT, 'data');
+/** This server's own data folder: market-history cache, metrics, alert state, role and replica. */
+const BASE = process.env.TRADEPRO_DATA ? path.resolve(process.env.TRADEPRO_DATA) : path.join(ROOT, 'data');
+// Two-server mode (TRADEPRO_PEER_URL + TRADEPRO_REPL_KEY): the primary works on BASE, a standby on a read-only
+// copy. Single-server mode (the default) is always primary on BASE. See server/repl.ts.
+let journalFlush: () => Promise<void> = async () => undefined;
+let socketsClose: () => void = () => undefined;
+let lateAlert: (key: string, text: string) => Promise<void> = async (k, t) => console.error(`[alert] ${k}: ${t}`);
+const repl = new Replication(replOptionsFromEnv(process.env, BASE, (k, t) => lateAlert(k, t), async () => { socketsClose(); await journalFlush(); }));
+/** Replicated state (journal, sign-in, settings, alerts, audit log): the real folder on the primary. */
+const DATA = repl.viewDir;
 const STATE_FILE = path.join(DATA, 'state.json');
 const PORT = Number(process.env.TRADEPRO_PORT) || 8787;
 const EXPOSURE = exposureFrom(process.env);
@@ -63,10 +74,14 @@ function loadState(): Persisted {
 }
 
 const state = loadState();
-const auth = new Auth(DATA, EXPOSURE.isPublic ? { locked: true, minLength: PUBLIC_MIN_PASSWORD } : {});
+const auth = new Auth(DATA, { ...(EXPOSURE.isPublic ? { locked: true, minLength: PUBLIC_MIN_PASSWORD } : {}), smokeKey: process.env.TRADEPRO_SMOKE_KEY?.trim() || null });
 const audit = new AuditLog(DATA);
 const passkeys = new Passkeys(auth);
-if (EXPOSURE.isPublic && !auth.required) {
+// A freshly built standby has no password file yet: it starts locked (only replication and the health check
+// answer) and restarts as soon as the primary's copy, including the password, arrives.
+const awaitingCopy = EXPOSURE.isPublic && !auth.required && repl.peerConfigured && repl.role !== 'primary';
+if (awaitingCopy) { repl.restartWhenReceived('auth.json'); console.log('[trade-pro] new standby: locked until the first copy of the data arrives from the primary'); }
+if (EXPOSURE.isPublic && !auth.required && !awaitingCopy) {
   console.error('[trade-pro] Public mode needs a password before it will start. On the server run:  npm run set-password');
   process.exit(1);
 }
@@ -75,11 +90,11 @@ const liveProvider = new UnconfiguredLiveProvider();
 const paperFlat = () => !state.paper.positions.some((p) => p.qty !== 0) && !state.paper.orders.some((o) => o.status === 'working' || o.status === 'held');
 // Real (delayed) prices are the default. Open paper exposure keeps whatever feed it was priced on.
 let feedId = state.feed && feeds[state.feed] && state.feed !== 'tradovate' ? state.feed : process.env.TRADEPRO_FEED && feeds[process.env.TRADEPRO_FEED] ? process.env.TRADEPRO_FEED : paperFlat() ? 'yahoo' : 'sim';
-const hub = new MarketHub(feeds[feedId](), DATA, state.sessions);
+const hub = new MarketHub(feeds[feedId](), BASE, state.sessions);
 const clients = new Map<WebSocket, { subs: Set<Sym>; alive: boolean; authed: boolean; ip: string; token: string | null }>();
 /** Close the live connections that belong to a session (sign-out, revoke, password change). */
-function dropSession(token: string | null, why: string) {
-  for (const [ws, c] of clients) if (token === null ? auth.required : c.token === token) { c.authed = false; ws.close(4401, why); }
+function dropSession(key: string | null, why: string) {
+  for (const [ws, c] of clients) if (key === null ? auth.required : c.token !== null && sessionKey(c.token) === key) { c.authed = false; ws.close(4401, why); }
 }
 let macro: Macro = { fetchedAt: 0, yields: null, news: [], events: [], errors: [] };
 let switching = false;
@@ -256,6 +271,15 @@ async function handle(ws: WebSocket, m: ClientMsg) {
   if (auth.required && !auth.valid(c.token, c.ip)) { c.authed = false; ws.close(4401, 'session ended'); return; }
   const act = (type: string, detail: Record<string, string | number | boolean | null>) => audit.add(type, c.ip, detail);
   const warn = async (p: { ok: boolean; reason?: string } | Promise<{ ok: boolean; reason?: string }>) => { const r = await p; if (!r.ok) send(ws, { type: 'notice', level: 'warn', text: r.reason ?? 'Request refused' }); accountsDirty = true; };
+  // Smoke-test sessions (deploy pipeline) read only: anything but subscriptions and history is refused.
+  if (auth.readOnly(c.token) && !['auth', 'ping', 'sub', 'history'].includes(m.type)) {
+    const reason = 'Read-only smoke-test session: trading and settings are refused.';
+    return m.type === 'order.place' ? send(ws, { type: 'order.result', reqId: m.reqId, ok: false, reason }) : send(ws, { type: 'notice', level: 'warn', text: reason });
+  }
+  if (!repl.writable && /^(order\.|position\.|risk\.|sessions\.set|feed\.set)/.test(m.type)) {
+    const reason = 'This server is the standby (read-only): orders and settings are refused here. Reload to reach the primary.';
+    return m.type === 'order.place' ? send(ws, { type: 'order.result', reqId: m.reqId, ok: false, reason }) : send(ws, { type: 'notice', level: 'warn', text: reason });
+  }
   switch (m.type) {
     case 'auth': return;
     case 'ping': return send(ws, { type: 'pong', t: m.t, serverTime: Date.now() });
@@ -356,7 +380,7 @@ function trusted(req: IncomingMessage): boolean {
 }
 const bearer = (req: IncomingMessage) => { const h = String(req.headers.authorization ?? ''); return h.startsWith('Bearer ') ? h.slice(7) : null; };
 const json = (res: ServerResponse, code: number, data: unknown) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
-const metrics = new Metrics(DATA);
+const metrics = new Metrics(BASE);
 const http = createServer((req, res) => {
   const t0 = performance.now();
   res.once('finish', () => metrics.request(performance.now() - t0, res.statusCode));
@@ -365,10 +389,17 @@ const http = createServer((req, res) => {
 });
 metrics.attach(http);
 let alerter: Alerter;
-try { alerter = new Alerter(DATA, notifierFrom(process.env)); }
-catch (e) { console.error(`[alert] ${(e as Error).message} — phone alerts are off`); alerter = new Alerter(DATA, notifierFrom({})); }
+try { alerter = new Alerter(BASE, notifierFrom(process.env)); }
+catch (e) { console.error(`[alert] ${(e as Error).message} — phone alerts are off`); alerter = new Alerter(BASE, notifierFrom({})); }
+lateAlert = (key, text) => {
+  const peer = repl.status().node === 'a' ? 'server b' : 'server a', me = `server ${repl.status().node}`;
+  const a = key === 'failover' ? { ...ALERTS.failover(peer, me), message: text }
+    : key === 'peer-down' ? { ...ALERTS.serverDown(peer, 'no answer to replication checks'), message: text }
+    : key === 'split-brain' ? ALERTS.splitBrain(text) : ALERTS.failoverBlocked(text);
+  return alerter.raise([a]).then(() => undefined, () => undefined);
+};
 const ops = createOps({
-  dataDir: DATA, rootDir: ROOT, hub, metrics, alerter,
+  dataDir: BASE, rootDir: ROOT, hub, metrics, alerter, role: () => repl.peerConfigured ? `${repl.role} (server ${repl.status().node})` : 'single server', repl: () => ({ ...repl.status(), log: repl.recentLog(12) }),
   feedId: () => feedId, busy: () => switching,
   restartFeed: async () => {
     // Same source, fresh provider instance (new connections, timers and state).
@@ -379,12 +410,37 @@ const ops = createOps({
   publicHost: EXPOSURE.hosts[0]?.replace(/:\d+$/, '') ?? null,
   log: (type, detail) => audit.add(type, undefined, detail as Record<string, string | number | boolean | null>),
 });
+const READONLY_OK = new Set(['/api/login', '/api/logout', '/api/auth']);
+async function replRoute(url: string, req: IncomingMessage, res: ServerResponse) {
+  // Load balancer health check (Caddy): 200 only on the server that accepts writes. No details.
+  if (url === '/api/repl/writable') return json(res, repl.writable ? 200 : 503, { ok: repl.writable });
+  if (!repl.authorized(req.headers.authorization)) return json(res, 401, { ok: false, reason: 'replication key required' });
+  if (url === '/api/repl/state' && req.method === 'GET') return json(res, 200, repl.status());
+  if (url === '/api/repl/log' && req.method === 'GET') return json(res, 200, { ok: true, log: repl.recentLog(200) });
+  if (req.method !== 'POST') return json(res, 405, { ok: false });
+  if (url === '/api/repl/push') return json(res, 200, await repl.receive(await body(req, 70 * 1024 * 1024) as never));
+  if (url === '/api/repl/role') {
+    const b = await body(req, 1024);
+    if (!['primary', 'standby', 'fence'].includes(String(b.role))) return json(res, 400, { ok: false, reason: 'role must be primary, standby or fence' });
+    const r = await repl.setRole(b.role as 'primary' | 'standby' | 'fence');
+    audit.add('repl.role', ipOf(req), { role: String(b.role), ok: r.ok });
+    return json(res, r.ok ? 200 : 409, r);
+  }
+  return json(res, 404, { ok: false });
+}
 async function route(req: IncomingMessage, res: ServerResponse) {
   const url = (req.url ?? '/').split('?')[0];
+  // Server-to-server replication: authenticated by the shared replication key, so it is reachable through
+  // either server's own name (the browser Host/Origin checks below are for browser requests).
+  if (url.startsWith('/api/repl/')) return replRoute(url, req, res);
+  if (awaitingCopy && url !== '/api/health' && url !== '/api/status') return json(res, 503, { ok: false, reason: 'This server was just built and is waiting for its first copy of the data from the primary.' });
   if (url.startsWith('/api/')) {
     if (!trusted(req)) return json(res, 403, { ok: false, reason: 'Forbidden origin' });
     // JSON-only POSTs: a plain HTML form on another site cannot send this content type without a CORS preflight, which is never granted.
     if (req.method === 'POST' && !String(req.headers['content-type'] ?? '').startsWith('application/json')) return json(res, 415, { ok: false, reason: 'JSON required' });
+    if (req.method === 'POST' && url !== '/api/logout' && auth.readOnly(bearer(req))) return json(res, 403, { ok: false, reason: 'Read-only smoke-test session' });
+    // Single-writer rule: only the primary accepts anything that changes state. Sign-in is allowed everywhere.
+    if (req.method === 'POST' && !repl.writable && !READONLY_OK.has(url) && !url.startsWith('/api/passkey/login')) return json(res, 503, { ok: false, standby: true, reason: 'This server is the standby (read-only). Retry in a few seconds.' });
   }
   if (url.startsWith('/api/tradovate')) {
     if (!auth.valid(bearer(req))) return json(res, 401, { ok: false, reason: 'Sign in to Trade Pro first' });
@@ -575,7 +631,7 @@ async function securityRoute(url: string, req: IncomingMessage, res: ServerRespo
   if (req.method !== 'POST' && url !== '/api/security') return json(res, 404, { ok: false });
   if (url === '/api/login') {
     const b = await body(req);
-    const r = auth.login(b.password, ip, { code: b.code, ua });
+    const r = typeof b.smoke === 'string' ? auth.smokeLogin(b.smoke, ip, ua) : auth.login(b.password, ip, { code: b.code, ua });
     if (r.ok) audit.add('signin.ok', ip, { method: r.method ?? 'password', device: auth.session(r.token)?.device ?? '' });
     else if (r.need && !b.code) audit.add('signin.password-ok-code-needed', ip);
     else audit.add('signin.fail', ip, { reason: r.reason ?? '' });
@@ -600,7 +656,7 @@ async function securityRoute(url: string, req: IncomingMessage, res: ServerRespo
   const token = bearer(req);
   if (!auth.valid(token, ip)) return json(res, 401, { ok: false, reason: 'Sign in to Trade Pro first' });
   const me = auth.session(token);
-  if (url === '/api/logout') { audit.add('signout', ip, { session: me?.id ?? null }); auth.logout(token); dropSession(token, 'signed out'); return json(res, 200, { ok: true }); }
+  if (url === '/api/logout') { audit.add('signout', ip, { session: me?.id ?? null }); auth.logout(token); dropSession(token ? sessionKey(token) : null, 'signed out'); return json(res, 200, { ok: true }); }
   if (url === '/api/password') {
     const b = await body(req);
     const r = auth.setPassword(b.current, b.next, ip, ua);
@@ -655,7 +711,7 @@ async function securityRoute(url: string, req: IncomingMessage, res: ServerRespo
 }
 
 // Compression cuts the stream several-fold (repetitive JSON) — it matters on metered cloud bandwidth. Small frames are sent as-is.
-const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 8 * 1024 * 1024, perMessageDeflate: { threshold: 512, zlibDeflateOptions: { level: 6 }, serverNoContextTakeover: false }, verifyClient: ({ req }: { req: IncomingMessage }) => trusted(req) });
+const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 8 * 1024 * 1024, perMessageDeflate: { threshold: 512, zlibDeflateOptions: { level: 6 }, serverNoContextTakeover: false }, verifyClient: ({ req }: { req: IncomingMessage }) => !awaitingCopy && trusted(req) });
 wss.on('connection', (ws, req) => {
   const c = { subs: new Set<Sym>(), alive: true, authed: !auth.required, ip: ipOf(req), token: null as string | null };
   clients.set(ws, c);
@@ -680,6 +736,7 @@ async function main() {
   http.listen(PORT, EXPOSURE.host, () => console.log(`[trade-pro] gateway listening on ${EXPOSURE.host}:${PORT}${auth.required ? ' (password protected)' : ''}${EXPOSURE.origins.length ? ` · public at ${EXPOSURE.origins.join(', ')}` : ''}`));
   setInterval(flushTrades, 100);
   ops.start();
+  repl.start();
   setInterval(() => {
     for (const sym of SYMBOLS) {
       const d = hub.depthOf(sym);
@@ -692,12 +749,14 @@ async function main() {
   }, 250);
   setInterval(() => {
     const now = Date.now();
-    if (hub.ready) paper.tick(now);
+    const primary = repl.writable;
+    if (hub.ready && primary) paper.tick(now);
     if (tv.status === 'connected') for (const b of tv.brokerList()) b.tick();
     if (feedId === 'tradovate' && tv.status !== 'connected' && !switching) void setFeed(null, 'yahoo', true);
     // Alerts and guardrail warnings run here, not in the browser, so they reach phones with the app closed.
-    if (hub.ready) void alertEngine.tick(SYMBOLS.map((sym) => hub.quote(sym, now)), now).catch((e) => console.error('[alerts]', e));
-    void alertEngine.guard([paperGuard()], macro.events, now).catch((e) => console.error('[guard]', e));
+    // Only the primary fires alerts, so a phone never gets the same alert twice.
+    if (hub.ready && primary) void alertEngine.tick(SYMBOLS.map((sym) => hub.quote(sym, now)), now).catch((e) => console.error('[alerts]', e));
+    if (primary) void alertEngine.guard([paperGuard()], macro.events, now).catch((e) => console.error('[guard]', e));
     if (clients.size) { broadcast(quotesMsg(now)); broadcast(accountsMsg()); }
   }, 1000);
   setInterval(() => { for (const [ws, c] of clients) { if (!c.alive) { ws.terminate(); clients.delete(ws); } else { c.alive = false; ws.ping(); } } }, 15_000);
@@ -712,7 +771,27 @@ async function main() {
   broadcast(quotesMsg(Date.now()));
   broadcast({ type: 'bars', symbols: SYMBOLS });
 }
-const shutdown = () => { hub.persist().catch(() => undefined).finally(() => process.exit(0)); };
+journalFlush = () => journal.flush();
+socketsClose = () => { for (const ws of clients.keys()) ws.close(1012, 'server switching'); };
+let stopping = false;
+const shutdown = () => {
+  if (stopping) return; stopping = true;
+  // Save the journal and hand the newest copy to the standby before exiting (bounded: a few seconds).
+  // In two-server mode a stopped primary hands over first (planned switchover), so stopping it for maintenance
+  // costs users seconds, not the 2-minute failover wait. If the standby cannot take over, the newest copy is
+  // still sent before exiting.
+  void (async () => {
+    try {
+      await journal.flush();
+      const handed = repl.role === 'primary' && repl.peerConfigured
+        ? await Promise.race([repl.switchover(), new Promise<{ ok: boolean }>((r) => setTimeout(() => r({ ok: false }), 25_000))]) : { ok: false };
+      if (!handed.ok) await repl.flushBeforeExit();
+    } catch { /* exit anyway */ }
+    await hub.persist().catch(() => undefined); process.exit(0);
+  })();
+};
+// Windows has no catchable SIGTERM: the supervisor asks for a graceful stop over its IPC channel instead.
+process.on('message', (m) => { if (m === 'shutdown') shutdown(); });
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 main().catch((e) => { console.error(e); process.exit(1); });

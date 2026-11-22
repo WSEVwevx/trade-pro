@@ -1,0 +1,362 @@
+{
+  "ranAt": "2026-11-22T04:46:57.248Z",
+  "platform": "win32 node v26.13.1",
+  "note": "Local harness: two gateways on one machine, a Node stand-in for Caddy, fake DuckDNS/ntfy, fence = kill the process tree. Simulated market data.",
+  "replicationLag": {
+    "n": 1,
+    "p50": 616,
+    "p95": 616,
+    "max": 616,
+    "lastAckAt": 1795322808988
+  },
+  "results": [
+    {
+      "scenario": "stop",
+      "primary": "a",
+      "stopTookMs": 247,
+      "fillsBeforeStop": 15,
+      "fillsOnOldPrimary": 15,
+      "fillsOnNewPrimary": 27,
+      "lostFills": 0,
+      "okProbes": 149,
+      "failedProbes": 1,
+      "longestOutageMs": 2166,
+      "placed": 27,
+      "accepted": 27,
+      "refused": 0,
+      "refusedSample": [],
+      "reconnects": 1
+    },
+    {
+      "scenario": "kill",
+      "primary": "b",
+      "promotedAfterMs": 123086,
+      "fillsOnOldPrimary": 42,
+      "fillsOnNewPrimary": 56,
+      "lostFills": 0,
+      "lostFillIds": [],
+      "oldPrimaryRejoinedAs": "standby",
+      "failoverLog": [
+        "2026-11-22T04:29:11.943Z switchover done: the other server is primary at epoch 2",
+        "2026-11-22T04:29:21.127Z boot as standby (epoch 2), read-only view in <tmp>\\tradepro-view-a-4608",
+        "2026-11-22T04:32:01.302Z primary failed checks for 120 s (fetch failed); fencing it",
+        "2026-11-22T04:32:01.305Z online check passed (http://127.0.0.1:8899/n/a/witness): the other server is down, not this one",
+        "2026-11-22T04:32:01.306Z fencing: node -e \"fetch('http://127.0.0.1:8899/n/a/fence?node='+process.env.TRADEPRO_PEER_NODE).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))\"",
+        "2026-11-22T04:32:01.423Z fence confirmed: the other server is stopped",
+        "2026-11-22T04:32:01.424Z promote to primary at epoch 3: primary fenced after failing checks for 2 min",
+        "2026-11-22T04:32:01.479Z data replaced by the replica (previous data kept in snapshots\\pre-promote-2026-11-22T04-32-01-426Z)",
+        "2026-11-22T04:32:01.482Z public name twonode.duckdns.org now points at this server",
+        "2026-11-22T04:32:01.483Z alert: Failed over: this server is now primary (epoch 3). The old primary was stopped. Check the failover log, then start the old VM; it rejoins as standby.",
+        "2026-11-22T04:32:01.492Z restarting the gateway as primary",
+        "2026-11-22T04:32:02.437Z boot as primary (epoch 3)"
+      ],
+      "okProbes": 241,
+      "failedProbes": 1047,
+      "longestOutageMs": 123084,
+      "placed": 31,
+      "accepted": 30,
+      "refused": 0,
+      "refusedSample": [],
+      "reconnects": 12
+    },
+    {
+      "scenario": "cut",
+      "primary": "a",
+      "standby": "b",
+      "alertAfterMs": 125860,
+      "rolesDuringCut": {
+        "a": "primary",
+        "b": "standby"
+      },
+      "primaryFills": 386,
+      "standbyReplicaFillsAfterHeal": 386,
+      "replicaCaughtUp": true,
+      "okProbes": 1551,
+      "failedProbes": 0,
+      "longestOutageMs": 0,
+      "placed": 330,
+      "accepted": 330,
+      "refused": 0,
+      "refusedSample": [],
+      "reconnects": 0,
+      "lag": {
+        "n": 70,
+        "p50": 37,
+        "p95": 51,
+        "max": 150371,
+        "lastAckAt": 1795322121688
+      }
+    },
+    {
+      "scenario": "deploy-first",
+      "deployExit": 0,
+      "deploySeconds": 26,
+      "said": [
+        "  1 passed (1.9s)",
+        "[deploy   26s] smoke http://127.0.0.1:8802: app, health, read-only sign-in, journal read OK; writes refused",
+        "[deploy   26s] DONE in 26 s: release 628d9f29602f"
+      ],
+      "primaryBefore": "a",
+      "standbyBefore": "b",
+      "primaryAfter": "a",
+      "releaseBefore": {
+        "a": null,
+        "b": null
+      },
+      "releaseAfter": {
+        "a": "628d9f29602fd3b6cf50ed142aca3ecf7f035087c101e7f48e66ec86f36c1c9b",
+        "b": "628d9f29602fd3b6cf50ed142aca3ecf7f035087c101e7f48e66ec86f36c1c9b"
+      },
+      "alerts": [],
+      "publicPageRequests": 76,
+      "publicPageBroken": 0,
+      "lostFills": 0,
+      "okProbes": 353,
+      "failedProbes": 4,
+      "longestOutageMs": 2833,
+      "placed": 66,
+      "accepted": 65,
+      "refused": 0,
+      "refusedSample": [],
+      "reconnects": 2
+    },
+    {
+      "scenario": "deploy-good",
+      "deployExit": 0,
+      "deploySeconds": 21,
+      "said": [
+        "  1 passed (1.8s)",
+        "[deploy   18s] smoke http://127.0.0.1:8801: app, health, read-only sign-in, journal read OK; writes refused",
+        "[deploy   18s] DONE in 18 s: release 28f322d56f65"
+      ],
+      "primaryBefore": "a",
+      "standbyBefore": "b",
+      "primaryAfter": "b",
+      "releaseBefore": {
+        "a": "628d9f29602fd3b6cf50ed142aca3ecf7f035087c101e7f48e66ec86f36c1c9b",
+        "b": "628d9f29602fd3b6cf50ed142aca3ecf7f035087c101e7f48e66ec86f36c1c9b"
+      },
+      "releaseAfter": {
+        "a": "28f322d56f65d3f559b6ba94bcd5fde99bc3ad41c4f5f0476fc0ac25eb7ff6c3",
+        "b": "28f322d56f65d3f559b6ba94bcd5fde99bc3ad41c4f5f0476fc0ac25eb7ff6c3"
+      },
+      "alerts": [],
+      "publicPageRequests": 61,
+      "publicPageBroken": 0,
+      "lostFills": 0,
+      "okProbes": 285,
+      "failedProbes": 2,
+      "longestOutageMs": 2456,
+      "placed": 56,
+      "accepted": 56,
+      "refused": 0,
+      "refusedSample": [],
+      "reconnects": 1
+    },
+    {
+      "scenario": "deploy-crash",
+      "deployExit": 1,
+      "deploySeconds": 63,
+      "said": [
+        "[deploy   62s] FAILED: ssh 127.0.0.1:8801 activate failed (exit 1): receiver: Trade Pro did not start: see the log above.",
+        "[deploy   62s] ↩ roll server a back to its previous release",
+        "[deploy] deploy failed at \"install it on server a (data snapshot first)\": ssh 127.0.0.1:8801 activate failed (exit 1): receiver: Trade Pro did not start: see the log above. (rolled back)"
+      ],
+      "primaryBefore": "b",
+      "standbyBefore": "a",
+      "primaryAfter": "b",
+      "releaseBefore": {
+        "a": "28f322d56f65d3f559b6ba94bcd5fde99bc3ad41c4f5f0476fc0ac25eb7ff6c3",
+        "b": "28f322d56f65d3f559b6ba94bcd5fde99bc3ad41c4f5f0476fc0ac25eb7ff6c3"
+      },
+      "releaseAfter": {
+        "a": "28f322d56f65d3f559b6ba94bcd5fde99bc3ad41c4f5f0476fc0ac25eb7ff6c3",
+        "b": "28f322d56f65d3f559b6ba94bcd5fde99bc3ad41c4f5f0476fc0ac25eb7ff6c3"
+      },
+      "alerts": [
+        "Trade Pro failover needs you The primary is down and could not be stopped through the cloud API, so this server has not taken over (to avoid two writers). It re",
+        "Trade Pro deploy failed Release 5cbcd9c4bd84 failed at \"install it on server a (data snapshot first)\": ssh 127.0.0.1:8801 activate failed (exit 1): receiver: Tr"
+      ],
+      "publicPageRequests": 156,
+      "publicPageBroken": 0,
+      "lostFills": 0,
+      "okProbes": 730,
+      "failedProbes": 0,
+      "longestOutageMs": 0,
+      "placed": 156,
+      "accepted": 156,
+      "refused": 0,
+      "refusedSample": [],
+      "reconnects": 0
+    },
+    {
+      "scenario": "deploy-badpage",
+      "deployExit": 1,
+      "deploySeconds": 5,
+      "said": [
+        "[deploy    3s] FAILED: smoke http://127.0.0.1:8801: the app page did not load (HTTP 200)",
+        "[deploy    3s] ↩ roll server a back to its previous release",
+        "[deploy] deploy failed at \"smoke test server a by its own name\": smoke http://127.0.0.1:8801: the app page did not load (HTTP 200) (rolled back)"
+      ],
+      "primaryBefore": "b",
+      "standbyBefore": "a",
+      "primaryAfter": "b",
+      "releaseBefore": {
+        "a": "28f322d56f65d3f559b6ba94bcd5fde99bc3ad41c4f5f0476fc0ac25eb7ff6c3",
+        "b": "28f322d56f65d3f559b6ba94bcd5fde99bc3ad41c4f5f0476fc0ac25eb7ff6c3"
+      },
+      "releaseAfter": {
+        "a": "28f322d56f65d3f559b6ba94bcd5fde99bc3ad41c4f5f0476fc0ac25eb7ff6c3",
+        "b": "28f322d56f65d3f559b6ba94bcd5fde99bc3ad41c4f5f0476fc0ac25eb7ff6c3"
+      },
+      "alerts": [
+        "Trade Pro deploy failed Release 54ea7e6fe9af failed at \"smoke test server a by its own name\": smoke http://127.0.0.1:8801: the app page did not load (HTTP 200)."
+      ],
+      "publicPageRequests": 40,
+      "publicPageBroken": 0,
+      "lostFills": 0,
+      "okProbes": 190,
+      "failedProbes": 0,
+      "longestOutageMs": 0,
+      "placed": 40,
+      "accepted": 40,
+      "refused": 0,
+      "refusedSample": [],
+      "reconnects": 0
+    },
+    {
+      "scenario": "deploy-badprimary",
+      "deployExit": 1,
+      "deploySeconds": 16,
+      "said": [
+        "[deploy   14s] ↩ roll server a back to its previous release",
+        "[deploy   16s] ↩ check server a is healthy as standby",
+        "[deploy] deploy failed at \"smoke test the public site\": smoke http://127.0.0.1:8800: the app page did not load (HTTP 500) (rolled back)"
+      ],
+      "primaryBefore": "b",
+      "standbyBefore": "a",
+      "primaryAfter": "b",
+      "releaseBefore": {
+        "a": "28f322d56f65d3f559b6ba94bcd5fde99bc3ad41c4f5f0476fc0ac25eb7ff6c3",
+        "b": "28f322d56f65d3f559b6ba94bcd5fde99bc3ad41c4f5f0476fc0ac25eb7ff6c3"
+      },
+      "releaseAfter": {
+        "a": "28f322d56f65d3f559b6ba94bcd5fde99bc3ad41c4f5f0476fc0ac25eb7ff6c3",
+        "b": "28f322d56f65d3f559b6ba94bcd5fde99bc3ad41c4f5f0476fc0ac25eb7ff6c3"
+      },
+      "alerts": [
+        "Trade Pro deploy failed Release c0dbeaf27424 failed at \"smoke test the public site\": smoke http://127.0.0.1:8800: the app page did not load (HTTP 500). Rolled b"
+      ],
+      "publicPageRequests": 62,
+      "publicPageBroken": 7,
+      "lostFills": 0,
+      "okProbes": 290,
+      "failedProbes": 5,
+      "longestOutageMs": 2751,
+      "placed": 52,
+      "accepted": 52,
+      "refused": 0,
+      "refusedSample": [],
+      "reconnects": 2
+    },
+    {
+      "scenario": "rebuild",
+      "emptyServerPromoted": false,
+      "emptyServerFenced": false,
+      "primaryAfter": "b",
+      "fillsBefore": 752,
+      "fillsOnPrimaryAfter": 752,
+      "rebuiltReplicaFills": 752
+    },
+    {
+      "scenario": "stale",
+      "oldPrimaryFills": 781,
+      "newPrimaryFills": 792,
+      "stalePromoted": false,
+      "staleFenced": false,
+      "alerts": [
+        "Trade Pro failover needs you The other server has been down for 2 min. This server did not take over automatically because it was down for 142 s, so the other server may have newer data. Start the oth"
+      ],
+      "primaryAfter": "a",
+      "expectedPrimary": "a",
+      "fillsAfter": 792
+    }
+  ],
+  "events": [
+    {
+      "t": "2026-11-22T04:29:00.493Z",
+      "kind": "dns",
+      "detail": "repointed twonode"
+    },
+    {
+      "t": "2026-11-22T04:32:01.402Z",
+      "kind": "fence",
+      "detail": "stop server b"
+    },
+    {
+      "t": "2026-11-22T04:32:01.480Z",
+      "kind": "dns",
+      "detail": "repointed twonode"
+    },
+    {
+      "t": "2026-11-22T04:32:01.488Z",
+      "kind": "alert",
+      "detail": "Trade Pro failed over Failed over: this server is now primary (epoch 3). The old primary was stopped. Check the failover log, then start the old VM; it rejoins as standby."
+    },
+    {
+      "t": "2026-11-22T04:34:42.625Z",
+      "kind": "alert",
+      "detail": "Trade Pro: server b is down The standby server has not answered for 2 min (fetch failed). This server keeps running; replication is paused until it is back."
+    },
+    {
+      "t": "2026-11-22T04:37:14.564Z",
+      "kind": "alert",
+      "detail": "Trade Pro failover needs you The primary is down and could not be stopped through the cloud API, so this server has not taken over (to avoid two writers). It retries every minute. Follow docs/OPERATIONS.md \"Failover blocked\". (Sent 2 min la"
+    },
+    {
+      "t": "2026-11-22T04:37:41.836Z",
+      "kind": "alert",
+      "detail": "Trade Pro deploy failed Release 5cbcd9c4bd84 failed at \"install it on server a (data snapshot first)\": ssh 127.0.0.1:8801 activate failed (exit 1): receiver: Trade Pro did not start: see the log above.. Rolled back. Users were never on the "
+    },
+    {
+      "t": "2026-11-22T04:38:03.577Z",
+      "kind": "alert",
+      "detail": "Trade Pro deploy failed Release 54ea7e6fe9af failed at \"smoke test server a by its own name\": smoke http://127.0.0.1:8801: the app page did not load (HTTP 200). Rolled back. Users were never on the new release."
+    },
+    {
+      "t": "2026-11-22T04:38:36.513Z",
+      "kind": "alert",
+      "detail": "Trade Pro deploy failed Release c0dbeaf27424 failed at \"smoke test the public site\": smoke http://127.0.0.1:8800: the app page did not load (HTTP 500). Rolled back. Users were switched back to the previous release."
+    },
+    {
+      "t": "2026-11-22T04:41:32.710Z",
+      "kind": "dns",
+      "detail": "repointed twonode"
+    },
+    {
+      "t": "2026-11-22T04:43:55.888Z",
+      "kind": "fence",
+      "detail": "stop server b"
+    },
+    {
+      "t": "2026-11-22T04:43:55.938Z",
+      "kind": "dns",
+      "detail": "repointed twonode"
+    },
+    {
+      "t": "2026-11-22T04:43:55.945Z",
+      "kind": "alert",
+      "detail": "Trade Pro failed over Failed over: this server is now primary (epoch 10). The old primary was stopped. Check the failover log, then start the old VM; it rejoins as standby."
+    },
+    {
+      "t": "2026-11-22T04:46:06.176Z",
+      "kind": "alert",
+      "detail": "Trade Pro failover needs you The other server has been down for 2 min. This server did not take over automatically because it was down for 142 s, so the other server may have newer data. Start the other server, or promote this one by hand i"
+    },
+    {
+      "t": "2026-11-22T04:46:47.494Z",
+      "kind": "dns",
+      "detail": "repointed twonode"
+    }
+  ]
+}

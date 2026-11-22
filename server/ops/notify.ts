@@ -6,12 +6,12 @@
 export type Level = 'info' | 'warn' | 'urgent';
 const PRIORITY: Record<Level, string> = { info: '3', warn: '4', urgent: '5' };
 
-export interface Notifier { send(title: string, message: string, level?: Level): Promise<boolean> }
+export interface Notifier { /** True when no topic is set: alerts only go to the log. */ off?: boolean; send(title: string, message: string, level?: Level): Promise<boolean> }
 
 export function notifierFrom(env: Record<string, string | undefined>, fetcher: typeof fetch = fetch): Notifier {
   const topic = env.TRADEPRO_NTFY_TOPIC?.trim();
   const server = (env.TRADEPRO_NTFY_SERVER?.trim() || 'https://ntfy.sh').replace(/\/$/, '');
-  if (!topic) return { send: async (t, m) => { console.log(`[alert] ${t}: ${m}`); return false; } };
+  if (!topic) return { off: true, send: async (t, m) => { console.log(`[alert] ${t}: ${m}`); return false; } };
   if (!/^[A-Za-z0-9_-]{20,64}$/.test(topic)) throw new Error('TRADEPRO_NTFY_TOPIC must be 20–64 letters, digits, - or _ (it acts as a password)');
   return {
     async send(title, message, level = 'info') {
