@@ -1,0 +1,18 @@
+# Weekly dependency update pull requests. Every PR runs the full check pipeline (deploy.yml "check").
+# Minor and patch updates are grouped into one PR and merge automatically once checks pass
+# (dependabot-automerge.yml); major updates never merge automatically.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly, day: monday, time: '05:00' }
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday, time: '05:00' }
+    groups:
+      actions:
+        patterns: ['*']

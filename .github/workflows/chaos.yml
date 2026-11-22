@@ -1,0 +1,46 @@
+# Weekly chaos drill on the STANDBY: kill the process, corrupt a market-history cache file, fill the disk to
+# 90 %, cut all its network for 150 s. Proves each recovers, the public site never blinks and the primary
+# alerts. Report in the job summary; a failure opens an issue. Uses the same variables/secrets as deploy.yml.
+name: chaos
+
+on:
+  schedule:
+    - cron: '17 6 * * 0' # Sundays 06:17 UTC: CME futures are closed
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: deploy-production # never during a deploy
+  cancel-in-progress: false
+
+jobs:
+  drill:
+    if: vars.TRADEPRO_PUBLIC_NAME != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      TRADEPRO_PUBLIC_NAME: ${{ vars.TRADEPRO_PUBLIC_NAME }}
+      TRADEPRO_NODE_A: ${{ vars.TRADEPRO_NODE_A }}
+      TRADEPRO_NODE_B: ${{ vars.TRADEPRO_NODE_B }}
+      TRADEPRO_KNOWN_HOSTS: ${{ vars.TRADEPRO_KNOWN_HOSTS }}
+      TRADEPRO_SMOKE_KEY: ${{ secrets.TRADEPRO_SMOKE_KEY }}
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - name: Deploy key
+        env: { KEY: '${{ secrets.TRADEPRO_DEPLOY_KEY }}' }
+        run: install -m 700 -d ~/.ssh && printf '%s\n' "$KEY" > ~/.ssh/tradepro_deploy && chmod 600 ~/.ssh/tradepro_deploy
+      - name: Drill
+        run: npx tsx scripts/chaos.ts
+      - name: Open an issue
+        if: failure()
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          { cat chaos-report.md 2>/dev/null || echo "The drill did not produce a report."; echo; echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"; } > /tmp/issue.md
+          gh issue create --title "Chaos drill failed $(date -u +%F)" --body-file /tmp/issue.md

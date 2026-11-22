@@ -1,0 +1,70 @@
+# Nightly end-to-end suite: sign-in, a paper trade from order to fill to journal, CSV import, backup and
+# restore, and the coach, in a real browser against the release built from main, running on the SIMULATED
+# feed with a throwaway password. Then a read-only smoke test of the live standby.
+# The write tests do not run against the standby itself: it is read-only by design (single-writer rule), and
+# its data is a copy of the real journal that must never receive test trades (DECISIONS 107).
+# On failure a GitHub issue is opened with the failing step, the log tail and a link to the screenshots.
+name: nightly
+
+on:
+  schedule:
+    - cron: '41 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - name: Throwaway password
+        run: echo "E2E_PASSWORD=$(openssl rand -hex 16)" >> "$GITHUB_ENV" && mkdir -p /tmp/tp-e2e
+      - name: Start a test server on the simulated feed, run the suite
+        run: |
+          node node_modules/tsx/dist/cli.mjs -e "import('./server/auth.ts').then(m=>{const a=new m.Auth('/tmp/tp-e2e');process.exit(a.setPassword(undefined,process.env.E2E_PASSWORD).ok?0:1)})"
+          TRADEPRO_DATA=/tmp/tp-e2e TRADEPRO_PORT=8880 TRADEPRO_FEED=sim nohup node node_modules/tsx/dist/cli.mjs server/index.ts > /tmp/tp-e2e.log 2>&1 &
+          for i in $(seq 1 60); do curl -fs http://127.0.0.1:8880/api/health >/dev/null && break; sleep 1; done
+          E2E_URL=http://127.0.0.1:8880 npx playwright test -c e2e/playwright.config.ts e2e/full.spec.ts 2>&1 | tee /tmp/e2e.out
+      - name: Read-only smoke of the live standby
+        if: vars.TRADEPRO_NODE_A != ''
+        env:
+          TRADEPRO_SMOKE_KEY: ${{ secrets.TRADEPRO_SMOKE_KEY }}
+          A: ${{ vars.TRADEPRO_NODE_A }}
+          B: ${{ vars.TRADEPRO_NODE_B }}
+        run: |
+          for n in "$A" "$B"; do
+            if curl -fs -o /dev/null -w '%{http_code}' "https://$n/api/repl/writable" | grep -q 200; then continue; fi
+            echo "standby: $n"; SMOKE_URL="https://$n" npx playwright test -c e2e/playwright.config.ts e2e/smoke.spec.ts 2>&1 | tee -a /tmp/e2e.out; exit "${PIPESTATUS[0]}"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nightly-e2e
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            e2e-results
+            e2e-report
+            /tmp/tp-e2e.log
+      - name: Open an issue
+        if: failure()
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          {
+            echo "The nightly end-to-end run failed on \`$(git rev-parse --short HEAD)\`."
+            echo
+            echo "Run, screenshots and traces (artifact **nightly-e2e**): $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo '### Test output (last 60 lines)'; echo '```'; tail -n 60 /tmp/e2e.out 2>/dev/null; echo '```'
+            echo '### Server log (last 40 lines)'; echo '```'; tail -n 40 /tmp/tp-e2e.log 2>/dev/null; echo '```'
+          } > /tmp/issue.md
+          gh issue create --title "Nightly E2E failed $(date -u +%F)" --body-file /tmp/issue.md --label nightly-failure || gh issue create --title "Nightly E2E failed $(date -u +%F)" --body-file /tmp/issue.md

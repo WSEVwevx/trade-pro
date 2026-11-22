@@ -1,0 +1,43 @@
+# Merges Dependabot's minor/patch pull requests after the whole check pipeline (deploy.yml) passed on that
+# exact commit. Anything with a major version change, or whose update type cannot be read, is left for you.
+# It does not use GitHub's auto-merge or branch protection, so it does not depend on the plan including them
+# for private repositories (DECISIONS 111).
+name: dependabot-automerge
+
+on:
+  workflow_run:
+    workflows: [deploy]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write # start the deploy after a merge (a merge by this token does not trigger it by itself)
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Merge if it is minor or patch only
+        run: |
+          set -euo pipefail
+          pr=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '[.[] | select(.state=="open" and .user.login=="dependabot[bot]")][0].number // empty')
+          if [ -z "$pr" ]; then echo "No open Dependabot pull request for $SHA."; exit 0; fi
+          msgs=$(gh api "repos/$REPO/pulls/$pr/commits" --jq '.[] | select(.author.login=="dependabot[bot]") | .commit.message')
+          others=$(gh api "repos/$REPO/pulls/$pr/commits" --jq '[.[] | select(.author.login!="dependabot[bot]")] | length')
+          types=$(printf '%s\n' "$msgs" | sed -n 's/^ *update-type: *version-update:semver-//p' | sort -u | tr '\n' ' ')
+          echo "PR $pr: update types: ${types:-none found}, commits by others: $others"
+          case " $types " in *" major "*) echo "Major version change: left for you."; exit 0;; esac
+          if [ -z "$types" ] || [ "$others" != 0 ]; then echo "Cannot tell what this changes: left for you."; exit 0; fi
+          gh pr merge "$pr" --repo "$REPO" --squash --match-head-commit "$SHA"
+          gh workflow run deploy.yml --repo "$REPO" --ref main
