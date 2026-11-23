@@ -1,0 +1,6 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "entry": ["server/index.ts", "server/supervisor.ts", "src/main.tsx", "scripts/*.{ts,mjs}", "tests/**/*.test.ts", "e2e/*.spec.ts", "public/sw.js"],
+  "project": ["server/**/*.ts", "shared/**/*.ts", "src/**/*.{ts,tsx}", "scripts/**/*.{ts,mjs}", "tests/**/*.ts", "e2e/**/*.ts"],
+  "ignoreBinaries": ["oci"]
+}

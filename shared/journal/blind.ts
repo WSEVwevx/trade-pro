@@ -1,0 +1,40 @@
+/**
+ * What may be shown when a decision is graded blind: only what existed at the entry. No exit, no result, no later bar,
+ * no word written afterwards, no contracts that a later fill added. Pure.
+ */
+import type { Bar, Sym } from '../types';
+import { daySchedule } from './spec';
+import { liveFills, notesOf, type JournalDoc, type Testimony, type Trade } from './doc';
+import type { BarStore } from './bars';
+import type { MarketContext } from './context';
+
+export interface BlindView {
+  id: string; symbol: Sym; contract: string; side: 1 | -1; qty: number; entryTime: number; entry: number; tradingDate: string;
+  /** A stop and target a broker reported at the entry, or typed before it. */
+  stop: number | null; target: number | null;
+  bars: Bar[]; source: { sym: Sym; proxy: boolean } | null;
+  context: MarketContext | null;
+  /** The day's plan and anything said about this trade, both as of the entry. */
+  said: Pick<Testimony, 'subject' | 'field' | 'value' | 'at'>[];
+}
+const MIN = 60_000;
+export const barsKnownAt = (bars: Bar[], at: number): Bar[] => bars.filter((b) => b.t + MIN <= at);
+
+export function blindView(t: Trade, doc: JournalDoc, store: BarStore): BlindView {
+  const at = t.entryTime, keys = new Set(t.fillIds);
+  const first = liveFills(doc).filter((f) => f.account === t.account && keys.has(f.id) && f.t <= at && f.side === t.side);
+  const qty = first.reduce((n, f) => n + f.qty, 0) || 1, px = first.length ? first.reduce((n, f) => n + f.qty * f.price, 0) / qty : t.entryAvg;
+  const seen = doc.testimony.filter((e) => e.at <= at), n = notesOf(seen);
+  const near = (xs: JournalDoc['stops']) => xs.find((e) => e.account === t.account && e.contract === t.contract && e.t >= at - 1000 && e.t <= at + 2000)?.price ?? null;
+  const typed = (f: string) => { const v = n[t.id]?.[f]?.v; return typeof v === 'number' ? v : null; };
+  const src = store.source(t.symbol, t.tradingDate);
+  return {
+    id: t.id, symbol: t.symbol, contract: t.contract, side: t.side, qty, entryTime: at, entry: Math.round(px * 100) / 100, tradingDate: t.tradingDate,
+    stop: near(doc.stops) ?? typed('stop'), target: near(doc.targets) ?? typed('target'),
+    bars: src ? barsKnownAt(store.around(src.sym, t.tradingDate), at) : [], source: src, context: store.context({ symbol: t.symbol, tradingDate: t.tradingDate, entryTime: at, entryAvg: px }),
+    said: seen.filter((e) => e.subject === t.id || (e.subject === `day:${t.tradingDate}` && e.field === 'plan')).map(({ subject, field, value, at: w }) => ({ subject, field, value, at: w })),
+  };
+}
+
+/** When a day's plan stops being a plan: the regular open (or 09:30 on days without one). */
+export const planLock = (date: string): number => { const s = daySchedule(date); return s.rth?.open ?? s.close - 7.5 * 3_600_000; };

@@ -5,7 +5,7 @@ import { etTime, isCmeOpen } from '../shared/journal/spec';
 import { buildContext, type CtxInput } from '../shared/journal/context';
 
 const et = (date: string, hhmm: string) => { const [y, m, d] = date.split('-').map(Number); const [h, mi] = hhmm.split(':').map(Number); return etTime(y, m - 1, d, h * 60 + mi); };
-const b = (t: number, o: number, h: number, l: number, c: number, v = 10, av = 5, bv = 5): Bar => ({ t, o, h, l, c, v, bv, av, n: 1, fp: [] });
+const b = (t: number, o: number, h: number, l: number, c: number, v = 10): Bar => ({ t, o, h, l, c, v });
 
 /** Minute bars over [from, to) while CME is open; price(t) → [o,h,l,c]. */
 function series(from: number, to: number, price: (t: number) => [number, number, number, number] | number): Bar[] {
@@ -37,7 +37,7 @@ const DAILY: Bar[] = Array.from({ length: 6 }, (_, i) => b(dayStart - (7 - i) * 
 const input = (o: Partial<CtxInput> = {}): CtxInput => ({
   symbol: 'NQ', asOf: et('2026-11-17', '10:00'), price: 110, m1: NQ, daily: DAILY, other: { symbol: 'ES', m1: ES },
   events: [{ t: et('2026-11-17', '08:30'), title: 'CPI', impact: 'high' }, { t: et('2026-11-17', '10:10'), title: 'Fed chair', impact: 'high' }, { t: et('2026-11-17', '09:50'), title: 'Minor', impact: 'low' }],
-  orderFlow: false, source: { feed: 'test', simulated: true, delayed: false }, ...o,
+  source: { feed: 'test', simulated: true }, ...o,
 });
 
 describe('market context: no look-ahead', () => {
@@ -47,7 +47,7 @@ describe('market context: no look-ahead', () => {
     const a = buildContext(input());
     const trimmed = buildContext(input({ m1: cut(NQ), other: { symbol: 'ES', m1: cut(ES) } }));
     // Poison the future: wild prices, huge volume, after asOf.
-    const poison = (bars: Bar[]) => bars.map((x) => (x.t + MIN > asOf ? b(x.t, 1, 99999, 1, 50000, 1e9, 1e9, 0) : x));
+    const poison = (bars: Bar[]) => bars.map((x) => (x.t + MIN > asOf ? b(x.t, 1, 99999, 1, 50000, 1e9) : x));
     const poisoned = buildContext(input({ m1: poison(NQ), other: { symbol: 'ES', m1: poison(ES) }, daily: [...DAILY, b(dayStart, 0, 99999, 0, 0)] }));
     expect(trimmed).toEqual(a);
     expect(poisoned).toEqual(a);
@@ -104,11 +104,6 @@ describe('market context: known answers', () => {
   });
   it('calendar uses high-impact events only', () => {
     expect(c.calendar).toEqual({ next: { title: 'Fed chair', minutes: 10 }, last: { title: 'CPI', minutes: 90 }, within15: true });
-  });
-  it('order flow only when the feed measured it', () => {
-    expect(c.orderFlow).toBe('unavailable');
-    const of = buildContext(input({ orderFlow: true, m1: NQ.map((x) => ({ ...x, av: 7, bv: 3 })) }));
-    expect(of.orderFlow).toEqual({ delta5: 20, delta15: 60 });
   });
   it('missing data is reported as missing, not invented', () => {
     const empty = buildContext(input({ m1: [], daily: [], other: undefined }));

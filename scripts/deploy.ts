@@ -78,10 +78,10 @@ async function smoke(base: string, key: string | null): Promise<void> {
   const jr = await get('/api/journal', auth); if (jr.status !== 200) die(`smoke ${base}: journal HTTP ${jr.status}`);
   const st = await get('/api/status'); if (st.status !== 200) die(`smoke ${base}: status HTTP ${st.status}`);
   // It must NOT be able to change anything.
-  const w = await fetch(base + '/api/alerts', { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: '{"rules":[]}', signal: AbortSignal.timeout(20_000) });
+  const w = await fetch(base + '/api/journal/entries', { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: '{"entries":[]}', signal: AbortSignal.timeout(20_000) });
   if (w.status !== 403 && w.status !== 503) die(`smoke ${base}: a read-only session was able to write (HTTP ${w.status})`);
   await fetch(base + '/api/logout', { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: '{}' }).catch(() => undefined);
-  // Browser check (Playwright) when available: the app renders, shows live data and refuses an order.
+  // Browser check (Playwright) when available: the app renders, shows the journal and refuses a write.
   if (existsSync(path.join(ROOT, 'node_modules/@playwright/test')) && !flag('--no-browser')) {
     const r = spawnSync('npx', ['playwright', 'test', '--config', 'e2e/playwright.config.ts', 'e2e/smoke.spec.ts'], { cwd: ROOT, stdio: 'inherit', shell: process.platform === 'win32', env: { ...process.env, SMOKE_URL: base, TRADEPRO_SMOKE_KEY: key } });
     if (r.status !== 0) die(`smoke ${base}: browser test failed`);

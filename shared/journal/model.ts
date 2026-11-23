@@ -2,11 +2,11 @@
  * Journal trade model: fills → flat-to-flat trades, initial risk (R), outcome, MAE/MFE.
  * Pure and deterministic. Definitions are documented in docs/METRICS.md.
  */
-import type { Bar, Side, Sym } from '../types';
-import { round2 } from '../risk';
+import { round2, type Bar, type Side, type Sym } from '../types';
 import { INSTRUMENTS, sessionBucket, tradingDate, type SessionBucket } from './spec';
 
-export type FillSource = 'paper' | 'live' | 'imported' | 'manual' | 'migrated';
+/** recorded = by the old terminal's broker link ('live' in schema 2); typed = entered by hand ('manual' in schema 2). */
+export type FillSource = 'recorded' | 'imported' | 'typed' | 'paper' | 'synthetic' | 'migrated';
 
 export interface JFill {
   id: string; account: string; symbol: Sym; contract: string;
@@ -14,6 +14,8 @@ export interface JFill {
   /** Commission + exchange fees for this fill in $. Missing → taken from the fee schedule. */
   commission?: number;
   source: FillSource; simulated: boolean;
+  /** When the journal learned of it. Missing on old fills: recorded at the time of the fill. */
+  rec?: number;
 }
 
 /** A protective stop (or target) price observed on an account/contract at time t. */
@@ -113,7 +115,10 @@ export interface RiskInfo {
   stopChanges: { t: number; price: number }[];
   riskPoints: number | null; riskDollars: number | null;
   r: number | null;
-  source: 'stop' | 'assumed' | null;
+  /** stop = reported by a broker; typed = written by hand; assumed = a setup default (never used in claims). */
+  source: 'stop' | 'typed' | 'assumed' | null;
+  /** Typed stops: when it was written. */
+  typedAt?: number;
   /** Why R is missing, when it is. */
   missing: 'no-stop' | 'stop-wrong-side' | null;
 }
@@ -124,13 +129,13 @@ export interface RiskInfo {
  * 1R ($) = |entryAvg − stop| × point value × qty. R = net / 1R.
  * No stop → R is null, unless `assumedRiskPoints` is given (e.g. the setup's default), which is labelled 'assumed'.
  */
-export function riskOf(t: TradeCore, stops: PriceEvent[], opts: { windowMs?: number; assumedRiskPoints?: number | null } = {}): RiskInfo {
+export function riskOf(t: TradeCore, stops: PriceEvent[], opts: { windowMs?: number; assumedRiskPoints?: number | null; typed?: { price: number; at: number } | null } = {}): RiskInfo {
   const win = opts.windowMs ?? 10_000;
   const mine = stops.filter((s) => s.account === t.account && s.contract === t.contract && s.t >= t.entryTime && s.t <= t.exitTime).sort((a, b) => a.t - b.t);
   const first = mine.find((s) => s.t <= t.entryTime + win) ?? null;
   const changes = first ? mine.filter((s) => s !== first && s.t > first.t).map((s) => ({ t: s.t, price: s.price })) : [];
   const pv = INSTRUMENTS[t.symbol].pointValue;
-  const build = (pts: number, source: 'stop' | 'assumed', stop: number | null): RiskInfo => {
+  const build = (pts: number, source: 'stop' | 'typed' | 'assumed', stop: number | null): RiskInfo => {
     const dollars = round2(pts * pv * t.qty);
     return { stop, stopChanges: changes, riskPoints: pts, riskDollars: dollars, r: dollars > 0 ? t.net / dollars : null, source, missing: null };
   };
@@ -138,6 +143,11 @@ export function riskOf(t: TradeCore, stops: PriceEvent[], opts: { windowMs?: num
     const pts = t.side * (t.entryAvg - first.price);
     if (pts > EPS) return build(pts, 'stop', first.price);
     return { stop: first.price, stopChanges: changes, riskPoints: null, riskDollars: null, r: null, source: null, missing: 'stop-wrong-side' };
+  }
+  if (opts.typed) {
+    const pts = t.side * (t.entryAvg - opts.typed.price);
+    if (pts > EPS) return { ...build(pts, 'typed', opts.typed.price), typedAt: opts.typed.at };
+    return { stop: opts.typed.price, stopChanges: [], riskPoints: null, riskDollars: null, r: null, source: null, missing: 'stop-wrong-side' };
   }
   if (opts.assumedRiskPoints && opts.assumedRiskPoints > 0) return build(opts.assumedRiskPoints, 'assumed', null);
   return { stop: null, stopChanges: [], riskPoints: null, riskDollars: null, r: null, source: null, missing: 'no-stop' };

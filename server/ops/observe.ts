@@ -1,6 +1,5 @@
 /**
- * Self-healing and observability for the running gateway:
- *  - a watchdog that restarts a stalled market-data provider (3 restarts in 10 minutes, then it stops and alerts),
+ * Observability for the running gateway:
  *  - threshold checks (disk, certificate, bandwidth) that send phone alerts through ntfy,
  *  - the public /status document and page, and the signed-in admin metrics.
  * Whole-process failures (crash, hang) are handled outside the process: systemd restarts it and the probe timer
@@ -12,19 +11,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import {
-  ALERTS, FREE_EGRESS_BYTES, HOUR, MIN, ago, decide, feedHealth, freshBudget, healthy, publicStatus, thresholdAlerts, totals, window,
-  type AlertKey, type Budget, type PublicStatus,
+  ALERTS, FREE_EGRESS_BYTES, HOUR, MIN, ago, publicStatus, thresholdAlerts, totals, window,
+  type AlertKey, type PublicStatus,
 } from '../../shared/ops/health';
-import type { MarketHub } from '../MarketHub';
 import { readState } from './backup';
 import { certExpiry } from './cert';
 import { Metrics, systemInfo } from './metrics';
 import type { Alerter } from './alerter';
 
 export interface OpsDeps {
-  dataDir: string; rootDir: string; hub: MarketHub; metrics: Metrics; alerter: Alerter;
-  feedId: () => string; busy: () => boolean; restartFeed: () => Promise<void>;
-  clients: () => number; publicHost: string | null; log: (type: string, detail: Record<string, unknown>) => void;
+  dataDir: string; rootDir: string; metrics: Metrics; alerter: Alerter;
+  readOnly: () => boolean; clients: () => number; publicHost: string | null;
   /** Two-server mode: this server's current role, and the replication details for the admin page. */
   role?: () => string; repl?: () => unknown;
 }
@@ -54,48 +51,8 @@ export function createOps(d: OpsDeps) {
   const deploy = readDeploy(d.rootDir);
   const loop = monitorEventLoopDelay({ resolution: 20 }); loop.enable();
 
-  const budgets: Record<string, Budget> = { 'market data': freshBudget() };
-  const restarts: { at: number; piece: string; why: string; result: string }[] = [];
-  let feedOk = true;
-  let restarting = false;
   const cert: { validTo: number | null; checkedAt: number | null; error: string } = { validTo: null, checkedAt: null, error: '' };
   let lastThreshold: { disk: number | null; at: number } = { disk: null, at: 0 };
-
-  function feedState(now: number) {
-    return feedHealth({ id: d.feedId(), ready: d.hub.ready, lastData: d.hub.alive(), error: d.hub.error, startedAt: d.hub.startedAt }, now);
-  }
-
-  /** Every 15 s: restart a stalled provider within the budget; alert once when the budget runs out. */
-  async function watchFeed(now = Date.now()) {
-    if (restarting || d.busy()) return;
-    const h = feedState(now);
-    const piece = 'market data';
-    feedOk = h.ok;
-    if (h.ok) {
-      const was = budgets[piece];
-      budgets[piece] = healthy(was, now);
-      if (was.gaveUpAt !== null) { d.log('ops.recovered', { piece }); await d.alerter.raise([ALERTS.recovered(piece)]); }
-      return;
-    }
-    const r = decide(budgets[piece], now);
-    budgets[piece] = r.budget;
-    if (r.decision === 'give-up') {
-      console.error(`[watchdog] ${piece}: ${h.why} — 3 restarts in 10 min, pausing automatic restarts`);
-      restarts.unshift({ at: now, piece, why: h.why, result: 'paused' });
-      d.log('ops.gave-up', { piece, why: h.why });
-      await d.alerter.raise([ALERTS.gaveUp(piece, h.why)]);
-      return;
-    }
-    if (r.decision === 'gave-up') return;
-    console.warn(`[watchdog] ${piece}: ${h.why} — restarting ${d.feedId()}`);
-    restarting = true;
-    let result = 'restarted';
-    try { await d.restartFeed(); } catch (e) { result = `restart failed: ${(e as Error).message}`; }
-    finally { restarting = false; }
-    restarts.unshift({ at: now, piece, why: h.why, result });
-    restarts.splice(20);
-    d.log('ops.restart', { piece, why: h.why, result });
-  }
 
   /** Every 10 min (and at start): disk, certificate (hourly), bandwidth → alerts with cooldowns. */
   async function checkThresholds(now = Date.now()) {
@@ -109,10 +66,6 @@ export function createOps(d: OpsDeps) {
     await d.alerter.raise(alerts, alerts.map((a) => a.key as AlertKey));
   }
 
-  function watchdogView() {
-    return Object.fromEntries(Object.entries(budgets).map(([k, b]) => [k, { restarts: b.restarts.length, paused: b.gaveUpAt !== null }]));
-  }
-
   async function backupView() {
     const s = await readState(d.dataDir);
     return { lastAt: s.last?.at ?? null, verifiedAt: s.lastVerify?.at ?? null, verifyOk: s.lastVerify ? s.lastVerify.ok : null };
@@ -121,12 +74,11 @@ export function createOps(d: OpsDeps) {
   let cached: { at: number; doc: PublicStatus } | null = null;
   async function status(now = Date.now()): Promise<PublicStatus> {
     if (cached && now - cached.at < 5000) return cached.doc;
-    const p = d.hub.provider.info();
     const doc = publicStatus({
       now, server, role: roleOf(), startedAt: d.metrics.startedAt, hostUptimeS: os.uptime(),
       responseMs: d.metrics.responseMs(now),
-      feed: { name: p.name, status: p.status, simulated: d.hub.provider.simulated, delayed: d.hub.provider.caps.delayMs > 0, lastData: d.hub.alive(), ok: feedState(now).ok },
-      deploy, backup: await backupView(), cert, watchdog: watchdogView(),
+      journal: { readOnly: d.readOnly() },
+      deploy, backup: await backupView(), cert,
     });
     cached = { at: now, doc };
     return doc;
@@ -145,7 +97,6 @@ export function createOps(d: OpsDeps) {
       lastHour: { points: hourly.map((p) => ({ t: p.t, req: p.req, err: p.err, bytes: p.bytes, avgMs: p.req ? Math.round((p.msSum / p.req) * 10) / 10 : 0 })), ...totals(hourly) },
       lastDay: { points: day30, ...totals(day) },
       cpu: d.metrics.cpu.slice(-60),
-      watchdog: { budgets: watchdogView(), restarts },
       alerts: d.alerter.recent,
       cert: { ...cert, host: d.publicHost },
       thresholds: { diskCheckedAt: lastThreshold.at || null },
@@ -154,13 +105,12 @@ export function createOps(d: OpsDeps) {
   }
 
   function start() {
-    setInterval(() => void watchFeed().catch((e) => console.error('[watchdog]', e)), 15_000);
     setInterval(() => void d.metrics.tick().catch((e) => console.error('[metrics]', e)), MIN);
     setInterval(() => void checkThresholds().catch((e) => console.error('[ops] threshold check failed', e)), 10 * MIN);
     setTimeout(() => void checkThresholds().catch((e) => console.error('[ops] threshold check failed', e)), 20_000);
   }
 
-  return { start, status, admin, watchFeed, checkThresholds, isFeedOk: () => feedOk };
+  return { start, status, admin, checkThresholds };
 }
 
 // ── /status page ────────────────────────────────────────────────────────────
@@ -174,13 +124,12 @@ export const STATUS_HEADERS = {
 export function statusHtml(s: PublicStatus, now = Date.now()): string {
   const since = (iso: string | null) => (iso ? `${ago(now - Date.parse(iso))} ago` : '—');
   const row = (k: string, v: string, tone: '' | 'ok' | 'warn' = '') => `<tr><th>${esc(k)}</th><td class="${tone}">${esc(v)}</td></tr>`;
-  const feedTone = s.problems.includes('Market data is not updating') ? 'warn' : 'ok';
   const rows = [
     row('Server', `${s.server.name} · ${s.server.role}`),
     row('Gateway uptime', ago(s.server.uptimeS * 1000)),
     row('Machine uptime', ago(s.server.hostUptimeS * 1000)),
     row('Response time (last hour)', s.responseMs.p50 === null ? 'no requests yet' : `median ${s.responseMs.p50} ms · 95th percentile ${s.responseMs.p95} ms · ${s.responseMs.samples} requests`),
-    row('Market data', `${s.feed.name} · ${s.feed.status}${s.feed.simulated ? ' · SIMULATED' : ''}${s.feed.delayed ? ' · delayed' : ''}${s.feed.lastDataAgeS !== null ? ` · last contact ${ago(s.feed.lastDataAgeS * 1000)} ago` : ''}`, feedTone),
+    row('Journal', s.journal.readOnly ? 'read-only: needs attention' : 'writable', s.journal.readOnly ? 'warn' : 'ok'),
     row('Running version', `${s.deploy.version} (${s.deploy.source}${s.deploy.at ? `, ${since(s.deploy.at)}` : ''})`),
     row('Last backup', s.backup.lastAt ? since(s.backup.lastAt) : 'none recorded on this server', s.problems.includes('Last backup is overdue') ? 'warn' : ''),
     row('Last backup check', s.backup.verifiedAt ? `${since(s.backup.verifiedAt)} · ${s.backup.verifyOk ? 'restore test passed' : 'FAILED'}` : 'none recorded', s.backup.verifyOk === false ? 'warn' : ''),

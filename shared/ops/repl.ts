@@ -7,10 +7,10 @@
  * See docs/DECISIONS.md for why snapshots rather than an append-only fill log.
  */
 
-/** Files that make up a server's state. Market history, metrics and local backups are not replicated. */
-export const REPL_FILES = ['journal.json', 'auth.json', 'sessions.json', 'state.json', 'alerts.json', 'guard-sent.json', 'push.json', 'push-subs.json', 'coach.json', 'audit.jsonl'] as const;
+/** Files that make up a server's state. Metrics, caches and local backups are not replicated. */
+export const REPL_FILES = ['journal.json', 'bars.json', 'media.json', 'auth.json', 'sessions.json', 'state.json', 'reminders.json', 'push.json', 'push-subs.json', 'audit.jsonl'] as const;
 export type ReplFile = (typeof REPL_FILES)[number];
-export const MAX_BUNDLE_BYTES = 64 * 1024 * 1024;
+export const MAX_BUNDLE_BYTES = 96 * 1024 * 1024;
 
 export type Manifest = Partial<Record<ReplFile, string>>; // file → sha256 hex
 export interface Bundle {
@@ -29,6 +29,8 @@ export interface Bundle {
 }
 export interface Ack { ok: boolean; seq: number; manifest: Manifest; reason?: string }
 
+/** Files the terminal (before the journal) also sent. Accepted from an older primary during an upgrade, and dropped. */
+const RETIRED = new Set(['alerts.json', 'guard-sent.json', 'coach.json']);
 export const isReplFile = (x: string): x is ReplFile => (REPL_FILES as readonly string[]).includes(x);
 
 /** The files to send: changed or new relative to what the standby acknowledged. */
@@ -47,12 +49,13 @@ export function verify(b: Bundle, mine: { epoch: number; role: string; lastSeq: 
   if (b.epoch === mine.epoch && b.seq < mine.lastSeq) return { ok: false, reason: `old sequence ${b.seq} < ${mine.lastSeq}` };
   const out: [ReplFile, Uint8Array][] = [];
   for (const [name, b64] of Object.entries(b.files)) {
+    if (RETIRED.has(name)) continue;
     if (!isReplFile(name) || typeof b64 !== 'string') return { ok: false, reason: `unexpected file ${name}` };
     const bytes = decode(b64);
     if (hash(bytes) !== b.manifest[name]) return { ok: false, reason: `checksum mismatch for ${name}` };
     out.push([name, bytes]);
   }
-  for (const name of Object.keys(b.manifest)) if (!isReplFile(name)) return { ok: false, reason: `unexpected file ${name}` };
+  for (const name of Object.keys(b.manifest)) if (!isReplFile(name) && !RETIRED.has(name)) return { ok: false, reason: `unexpected file ${name}` };
   return { ok: true, files: out };
 }
 

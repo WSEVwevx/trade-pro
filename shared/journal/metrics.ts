@@ -2,7 +2,7 @@
  * Journal statistics with sample sizes and 95% intervals. Pure and deterministic
  * (the bootstrap uses a seeded generator). Definitions: docs/METRICS.md.
  */
-import { round2 } from '../risk';
+import { round2 } from '../types';
 import type { Outcome } from './model';
 
 export const EARLY_SIGNAL_N = 15;

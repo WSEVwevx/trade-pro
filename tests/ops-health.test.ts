@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ALERTS, DAILY_ALERT_CAP, DAY, FREE_EGRESS_BYTES, HOUR, MIN, addBytes, ago, bump, certDaysLeft, decide, feedHealth, freshAlertState, freshBudget,
+  ALERTS, DAILY_ALERT_CAP, DAY, FREE_EGRESS_BYTES, HOUR, MIN, addBytes, ago, bump, certDaysLeft, decide, freshAlertState, freshBudget,
   gate, healthy, percentile, publicStatus, thresholdAlerts, totals, window, type StatusInput,
 } from '../shared/ops/health';
 
@@ -28,29 +28,6 @@ describe('restart budget', () => {
   it('healthy() returns the same object when nothing changes', () => {
     const b = decide(freshBudget(), T0).budget;
     expect(healthy(b, T0 + MIN)).toBe(b);
-  });
-});
-
-describe('feed stall detection', () => {
-  const base = { id: 'yahoo', ready: true, lastData: T0, error: '', startedAt: T0 - HOUR };
-  it('tolerates normal polling gaps and flags a long silence', () => {
-    expect(feedHealth(base, T0 + 60_000).ok).toBe(true);
-    const r = feedHealth(base, T0 + 120_000);
-    expect(r).toEqual({ ok: false, why: 'no data for 120 s' });
-  });
-  it('the simulator has a shorter threshold', () => {
-    expect(feedHealth({ ...base, id: 'sim' }, T0 + 31_000).ok).toBe(false);
-  });
-  it('a failed history load is flagged only after a grace period', () => {
-    const f = { ...base, ready: false, error: 'HTTP 429', startedAt: T0 };
-    expect(feedHealth(f, T0 + 10_000).ok).toBe(true);
-    expect(feedHealth(f, T0 + 100_000)).toEqual({ ok: false, why: 'history load failed: HTTP 429' });
-  });
-  it('a fresh restart is not judged on the old lastData', () => {
-    expect(feedHealth({ ...base, lastData: T0 - HOUR, startedAt: T0 }, T0 + 30_000).ok).toBe(true);
-  });
-  it('unknown/unconfigured providers are not watched', () => {
-    expect(feedHealth({ ...base, id: 'cme', lastData: 0 }, T0 + DAY).ok).toBe(true);
   });
 });
 
@@ -142,17 +119,15 @@ describe('public status', () => {
   const input: StatusInput = {
     now: T0, server: 'tp-a', role: 'primary', startedAt: T0 - 2 * HOUR, hostUptimeS: 86_400,
     responseMs: { p50: 2, p95: 9, samples: 120 },
-    feed: { name: 'Yahoo Finance (delayed)', status: 'connected', simulated: false, delayed: true, lastData: T0 - 10_000, ok: true },
+    journal: { readOnly: false },
     deploy: { version: 'abc1234', at: T0 - DAY, source: 'git' },
     backup: { lastAt: T0 - 30 * MIN, verifiedAt: T0 - 8 * HOUR, verifyOk: true },
     cert: { validTo: T0 + 60 * DAY, checkedAt: T0 - HOUR, error: '' },
-    watchdog: { 'market data': { restarts: 0, paused: false } },
   };
   it('is ok when everything is fine and exposes only whitelisted fields', () => {
     const s = publicStatus({ ...input, ...({ clients: 3, ip: '1.2.3.4' } as object) });
     expect(s.overall).toBe('ok');
     expect(s.server).toEqual({ name: 'tp-a', role: 'primary', uptimeS: 7200, hostUptimeS: 86400 });
-    expect(s.feed.lastDataAgeS).toBe(10);
     expect(s.cert.daysLeft).toBe(60);
     expect(JSON.stringify(s)).not.toMatch(/1\.2\.3\.4|clients/);
   });
@@ -162,9 +137,9 @@ describe('public status', () => {
     expect(publicStatus(input).deploy).not.toHaveProperty('release');
   });
   it('lists every problem in plain words', () => {
-    const s = publicStatus({ ...input, feed: { ...input.feed, ok: false }, backup: { lastAt: T0 - 3 * HOUR, verifiedAt: T0, verifyOk: false }, cert: { validTo: T0 + 3 * DAY, checkedAt: T0, error: '' }, watchdog: { 'market data': { restarts: 3, paused: true } } });
+    const s = publicStatus({ ...input, journal: { readOnly: true }, backup: { lastAt: T0 - 3 * HOUR, verifiedAt: T0, verifyOk: false }, cert: { validTo: T0 + 3 * DAY, checkedAt: T0, error: '' } });
     expect(s.overall).toBe('degraded');
-    expect(s.problems).toEqual(['Market data is not updating', 'Last backup is overdue', 'Last backup check failed', 'Certificate expires in 3 days', 'Automatic restarts of market data are paused']);
+    expect(s.problems).toEqual(['The journal is read-only', 'Last backup is overdue', 'Last backup check failed', 'Certificate expires in 3 days']);
   });
   it('ago() is compact', () => {
     expect([ago(5000), ago(5 * MIN), ago(3 * HOUR), ago(3 * DAY)]).toEqual(['5 s', '5 min', '3 h', '3 days']);

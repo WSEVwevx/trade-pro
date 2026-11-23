@@ -368,7 +368,7 @@ export interface ImportPlan extends ParsedImport {
  */
 export function planImport(parsed: ParsedImport, existing: JFill[], opts: { keepLikelyRecorded?: boolean; fileHasAccounts?: boolean } = {}): ImportPlan {
   const ids = new Set(existing.map((f) => f.account + '|' + f.id));
-  const recorded = existing.filter((f) => f.source === 'live' || f.source === 'paper');
+  const recorded = existing.filter((f) => f.source === 'recorded' || f.source === 'paper');
   const byKey = new Map<string, JFill[]>();
   for (const f of recorded) { const k = `${f.contract}|${f.side}|${f.qty}|${f.price}`; const l = byKey.get(k); if (l) l.push(f); else byKey.set(k, [f]); }
   const used = new Set<JFill>();

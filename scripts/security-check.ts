@@ -30,7 +30,7 @@ async function headers() {
   add('Headers', "CSP has no 'unsafe-eval' and no inline scripts", !/unsafe-eval/.test(csp) && !/script-src[^;]*unsafe-inline/.test(csp), /unsafe-eval|script-src[^;]*unsafe-inline/.test(csp) ? 'found' : 'none');
   add('Headers', 'X-Content-Type-Options: nosniff', h('x-content-type-options') === 'nosniff', h('x-content-type-options') || 'missing');
   add('Headers', 'Referrer-Policy: no-referrer', h('referrer-policy') === 'no-referrer', h('referrer-policy') || 'missing');
-  add('Headers', 'Permissions-Policy blocks camera/mic/location', /camera=\(\)/.test(h('permissions-policy')) && /microphone=\(\)/.test(h('permissions-policy')) && /geolocation=\(\)/.test(h('permissions-policy')), h('permissions-policy') ? 'set' : 'missing');
+  add('Headers', 'Permissions-Policy blocks camera/location, mic only for this site', /camera=\(\)/.test(h('permissions-policy')) && /microphone=\(self\)/.test(h('permissions-policy')) && /geolocation=\(\)/.test(h('permissions-policy')), h('permissions-policy') ? 'set' : 'missing');
   if (u.protocol === 'https:') {
     add('Headers', 'Strict-Transport-Security ≥ 180 days', Number(/max-age=(\d+)/.exec(h('strict-transport-security'))?.[1] ?? 0) >= 15_552_000, h('strict-transport-security') || 'missing');
     add('Headers', 'Server software not advertised', !h('server'), h('server') || 'hidden');
@@ -41,8 +41,7 @@ async function headers() {
 
 async function auth() {
   const probes: [string, string][] = [
-    ['GET', '/api/journal'], ['GET', '/api/journal/backup'], ['POST', '/api/journal/restore'], ['POST', '/api/journal/import'], ['POST', '/api/journal/annotate'],
-    ['GET', '/api/tradovate'], ['POST', '/api/tradovate/connect'], ['GET', '/api/coach/status'], ['POST', '/api/coach/settings'],
+    ['GET', '/api/journal'], ['GET', '/api/journal/backup'], ['POST', '/api/journal/restore'], ['POST', '/api/journal/import'], ['POST', '/api/journal/entries'], ['POST', '/api/journal/typed'], ['POST', '/api/journal/media'], ['GET', '/api/journal/media'],
     ['GET', '/api/security'], ['POST', '/api/security/sessions/revoke'], ['POST', '/api/security/totp/begin'], ['POST', '/api/passkey/register/options'], ['POST', '/api/logout'], ['GET', '/api/admin'], ['GET', '/api/alerts'], ['POST', '/api/alerts'], ['GET', '/api/push'], ['POST', '/api/push/subscribe'], ['POST', '/api/push/test'],
   ];
   const a = await (await req('/api/auth')).json() as { required: boolean };
@@ -63,8 +62,8 @@ async function auth() {
   const st = await req('/api/status');
   const body = st.ok ? await st.text() : '';
   const keys = st.ok ? Object.keys(JSON.parse(body) as object).sort().join(',') : '';
-  const expected = 'backup,cert,deploy,feed,generatedAt,overall,problems,responseMs,server';
-  add('Access', 'Public status shows only whitelisted fields', st.ok && keys === expected && !/clients|"ip"|account|journal|token/i.test(body), st.ok ? keys.slice(0, 60) : `HTTP ${st.status}`);
+  const expected = 'backup,cert,deploy,generatedAt,journal,overall,problems,responseMs,server';
+  add('Access', 'Public status shows only whitelisted fields', st.ok && keys === expected && !/clients|"ip"|account|fills|token/i.test(body), st.ok ? keys.slice(0, 60) : `HTTP ${st.status}`);
 }
 
 async function origins() {

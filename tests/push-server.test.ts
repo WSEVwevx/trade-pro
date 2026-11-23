@@ -1,12 +1,9 @@
-/** Gateway Web Push + alert engine, with a fake push sender (no network). */
+/** Web Push, with a fake push sender (no network). */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AlertEngine } from '../server/alertEngine';
 import { PUSH_PER_HOUR, PushService, allowedEndpoint, idOf, sanitizeSub } from '../server/push';
-import type { AlertRule, GuardState } from '../shared/alerts';
-import type { Quote, ServerMsg } from '../shared/types';
 
 const dirs: string[] = [];
 const tmp = () => { const d = mkdtempSync(path.join(tmpdir(), 'tp-push-')); dirs.push(d); return d; };
@@ -60,40 +57,10 @@ describe('PushService', () => {
     expect(r).toEqual({ sent: 1, failed: 1, capped: false });
     expect(p.list().map((d) => d.device)).toEqual(['Phone']);
     expect(JSON.parse(log[0].body)).toMatchObject({ title: 'T', body: 'B', kind: 'test' });
-    for (let i = 1; i < PUSH_PER_HOUR; i++) await p.send({ kind: 'alert', title: 'a', body: 'b' }, 1000 + i);
-    expect((await p.send({ kind: 'alert', title: 'a', body: 'b' }, 2000)).capped).toBe(true);
-    expect((await p.send({ kind: 'alert', title: 'a', body: 'b' }, 1000 + 3_600_001)).sent).toBe(1);
+    for (let i = 1; i < PUSH_PER_HOUR; i++) await p.send({ kind: 'reminder', title: 'a', body: 'b' }, 1000 + i);
+    expect((await p.send({ kind: 'reminder', title: 'a', body: 'b' }, 2000)).capped).toBe(true);
+    expect((await p.send({ kind: 'reminder', title: 'a', body: 'b' }, 1000 + 3_600_001)).sent).toBe(1);
     expect(await p.remove(idOf(SUB.endpoint))).toBe(true);
     expect(p.list()).toEqual([]);
-  });
-});
-
-describe('AlertEngine', () => {
-  const quote = (last: number): Quote => ({ symbol: 'NQ', t: 0, bid: null, ask: null, bidSize: 0, askSize: 0, last, lastSize: 0, levels: { dayStart: 1, high: 100, low: 90, vwap: 95 } as Quote['levels'], analytics: {} as Quote['analytics'] });
-  const rule: AlertRule = { id: 'r1', symbol: 'NQ', kind: 'price', value: 100, once: true, on: true, note: '', lastFired: 0 };
-
-  it('fires a price alert on the gateway: broadcast to open apps and pushed to devices, then persisted', async () => {
-    const dir = tmp(), log: Sent[] = [], msgs: ServerMsg[] = [];
-    const push = new PushService(dir, 'https://x.example', fakeSender(log));
-    await push.add(sanitizeSub(SUB, 'Phone', 1) as never);
-    const e = new AlertEngine(dir, push, (m) => msgs.push(m));
-    await e.setRules([rule], 1);
-    await e.tick([quote(99.5)], 1e12);
-    await e.tick([quote(100.25)], 1e12 + 1000);
-    expect(log).toHaveLength(1);
-    expect(JSON.parse(log[0].body).body).toContain('NQ crossed 100.00');
-    const last = msgs.at(-1) as Extract<ServerMsg, { type: 'alerts' }>;
-    expect(last.fired?.[0].ruleId).toBe('r1');
-    expect(new AlertEngine(dir, push, () => undefined).rules[0]).toMatchObject({ on: false, lastFired: 1e12 + 1000 });
-  });
-  it('sends each guardrail warning once, even across restarts', async () => {
-    const dir = tmp(), log: Sent[] = [];
-    const push = new PushService(dir, 'https://x.example', fakeSender(log));
-    await push.add(sanitizeSub(SUB, 'Phone', 1) as never);
-    const g: GuardState = { account: 'PAPER-001', dayStart: 1, net: -450, maxDailyLoss: 500, warnAtPct: 80, enabled: true, locked: false, lockReason: null, positions: [] };
-    await new AlertEngine(dir, push, () => undefined).guard([g], [], 5);
-    await new AlertEngine(dir, push, () => undefined).guard([g], [], 6);
-    expect(log).toHaveLength(1);
-    expect(JSON.parse(log[0].body).kind).toBe('guardrail');
   });
 });

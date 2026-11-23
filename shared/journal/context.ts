@@ -8,7 +8,6 @@
  */
 import { INSTRUMENTS, type Bar, type Sym } from '../types';
 import { MIN, HOUR, lowerBound, tradingDayStart, tradingWeekStart } from '../sessions';
-import { buildProfile } from '../orderflow';
 import { daySchedule, dowName, rollInfo, sessionBucket, timeBucket15, tradingDate, type SessionBucket } from './spec';
 
 export interface CtxEvent { t: number; title: string; impact: 'high' | 'medium' | 'low' }
@@ -20,9 +19,7 @@ export interface CtxInput {
   daily: Bar[];
   other?: { symbol: Sym; m1: Bar[] };
   events?: CtxEvent[];
-  /** The feed truly measured bid/ask volume (not estimated). */
-  orderFlow: boolean;
-  source: { feed: string; simulated: boolean; delayed: boolean };
+  source: { feed: string; simulated: boolean };
 }
 
 type Pos = 'above' | 'inside' | 'below';
@@ -32,7 +29,7 @@ export interface Level { name: string; price: number; distTicks: number }
 
 export interface MarketContext {
   asOf: number; tradingDate: string; session: SessionBucket; timeBucket: string; dow: string; contract: string; rollWeek: boolean;
-  provenance: { feed: string; simulated: boolean; delayed: boolean; resolution: '1m'; barsUsed: number };
+  provenance: { feed: string; simulated: boolean; resolution: '1m'; barsUsed: number };
   prior: { date: string; high: number; low: number; close: number; settleApprox: number; vwapClose: number | null } | null;
   overnight: { high: number; low: number; mid: number; range: number; rangeVsAvg: number | null; avgN: number; inventory: 'long' | 'short' | 'neutral' | null; complete: boolean } | null;
   gap: { open: number; vsClose: number; vsSettle: number; atrFrac: number | null; filled: boolean } | null;
@@ -44,7 +41,6 @@ export interface MarketContext {
   intermarket: { other: Sym; ret15: number; ret60: number | null; otherRet15: number; otherRet60: number | null; rs15: number; rs60: number | null; confirm15: boolean } | null;
   volatility: { rangeSoFar: number; atr20: number | null; atrN: number; rangeVsAtr: number | null };
   calendar: { next: { title: string; minutes: number } | null; last: { title: string; minutes: number } | null; within15: boolean };
-  orderFlow: { delta5: number; delta15: number } | 'unavailable';
 }
 
 const round = (x: number, d = 4) => Math.round(x * 10 ** d) / 10 ** d;
@@ -60,12 +56,28 @@ function vwapOf(bars: Bar[]): { value: number; sd: number } | null {
   return { value, sd: Math.sqrt(Math.max(0, pv2 / v - value * value)) };
 }
 
-/** Profile over all of `bars` (buildProfile takes array indices). */
-function profileOf(bars: Bar[], tick: number): ProfileCtx | null {
-  if (!bars.length) return null;
-  const p = buildProfile(bars, 0, bars.length, 1, 0.7, tick);
-  if (!(p.total > 0)) return null;
-  return { poc: p.pocTick * tick, vah: p.vahTick * tick, val: p.valTick * tick, estimated: p.estimated };
+/**
+ * Volume profile with a 70% value area. Minute bars do not say at which price volume traded, so each bar's volume is
+ * spread evenly over its range: always labelled estimated.
+ */
+export function profileOf(bars: Bar[], tick: number): ProfileCtx | null {
+  const at = new Map<number, number>();
+  let total = 0;
+  for (const b of bars) {
+    const lo = Math.round(b.l / tick), hi = Math.round(b.h / tick), v = b.v / (hi - lo + 1);
+    for (let t = lo; t <= hi; t++) at.set(t, (at.get(t) ?? 0) + v);
+    total += b.v;
+  }
+  if (!(total > 0)) return null;
+  const ticks = [...at.keys()].sort((x, y) => x - y);
+  let i = 0;
+  ticks.forEach((t, k) => { if (at.get(t)! > at.get(ticks[i])!) i = k; });
+  let lo = i, hi = i, sum = at.get(ticks[i])!;
+  while (sum < 0.7 * total && (lo > 0 || hi < ticks.length - 1)) {
+    const down = lo > 0 ? at.get(ticks[lo - 1])! : -1, up = hi < ticks.length - 1 ? at.get(ticks[hi + 1])! : -1;
+    if (up >= down) sum += at.get(ticks[++hi])!; else sum += at.get(ticks[--lo])!;
+  }
+  return { poc: ticks[i] * tick, vah: ticks[hi] * tick, val: ticks[lo] * tick, estimated: true };
 }
 
 /** Most recent trading date before `dayStart` that had an RTH session, with its bars. */
@@ -236,14 +248,9 @@ export function buildContext(input: CtxInput): MarketContext {
     within15: (!!nx && nx.t - asOf <= 15 * MIN) || (!!ls && asOf - ls.t <= 15 * MIN),
   };
 
-  // Order flow, only when truly measured
-  const orderFlow: MarketContext['orderFlow'] = input.orderFlow && today.length
-    ? { delta5: today.slice(-5).reduce((s, b) => s + b.av - b.bv, 0), delta15: today.slice(-15).reduce((s, b) => s + b.av - b.bv, 0) }
-    : 'unavailable';
-
   return {
     asOf, tradingDate: date, session: sessionBucket(asOf), timeBucket: timeBucket15(asOf), dow: dowName(asOf), contract: ri.contract, rollWeek: ri.inRollWeek,
     provenance: { ...input.source, resolution: '1m', barsUsed: today.length },
-    prior, overnight, gap, ranges, dayType, vwap, profile, levels: { nearest, all: levels }, intermarket, volatility, calendar, orderFlow,
+    prior, overnight, gap, ranges, dayType, vwap, profile, levels: { nearest, all: levels }, intermarket, volatility, calendar,
   };
 }

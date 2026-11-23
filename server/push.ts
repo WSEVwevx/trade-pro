@@ -14,7 +14,7 @@ import path from 'node:path';
 import webpush from 'web-push';
 
 export interface PushSub { endpoint: string; keys: { p256dh: string; auth: string }; device: string; createdAt: number; lastOk: number | null; lastError: string | null }
-export interface PushPayload { title: string; body: string; tag?: string; kind: 'alert' | 'guardrail' | 'test'; url?: string }
+export interface PushPayload { title: string; body: string; tag?: string; kind: 'reminder' | 'test'; url?: string }
 
 /** Push services used by Chrome/Edge/Android (FCM), Firefox (Mozilla autopush), Safari/iOS (Apple) and Windows (WNS). */
 const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^android\.googleapis\.com$/, /(^|\.)push\.services\.mozilla\.com$/, /^web\.push\.apple\.com$/, /(^|\.)notify\.windows\.com$/];
@@ -81,7 +81,7 @@ export class PushService {
     let ok = 0, failed = 0, dirty = false;
     await Promise.all(this.subs.map(async (s) => {
       try {
-        await this.sender(s, body, { vapidDetails: { subject: this.subject, publicKey: this.publicKey, privateKey: this.privateKey }, TTL: p.kind === 'alert' ? 600 : 3600, urgency: p.kind === 'test' ? 'normal' : 'high', topic: p.tag?.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || undefined, timeout: 10_000 });
+        await this.sender(s, body, { vapidDetails: { subject: this.subject, publicKey: this.publicKey, privateKey: this.privateKey }, TTL: 3600, urgency: 'normal' });
         s.lastOk = now; s.lastError = null; ok++;
       } catch (e) {
         failed++;

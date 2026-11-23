@@ -3,13 +3,12 @@ import { mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { detectDateOrder, detectPreset, parseCsv, parseImport, parseNum, parseSide, parseSymbol, parseTime, planImport } from '../shared/journal/importer';
-import { canonical, makeBackup, mergeJournals, readBackup } from '../shared/journal/backup';
-import { buildTrades, emptyJournal, annotate, type JournalDoc } from '../shared/journal/schema';
+import { makeBackup, mergeJournals, readBackup } from '../shared/journal/backup';
+import { buildTrades, canonical, emptyJournal, notesOf, testify, verifyChain, type JournalDoc } from '../shared/journal/doc';
 import { JournalStore } from '../server/journal';
-import type { MarketHub } from '../server/MarketHub';
 
 const NY = 'America/New_York';
-const tradesOf = (fills: JournalDoc['fills']) => buildTrades({ ...emptyJournal(), fills });
+const tradesOf = (fills: JournalDoc['fills']) => buildTrades({ ...emptyJournal(), fills }).trades;
 
 describe('CSV parsing', () => {
   it('handles quotes, embedded commas/newlines, CRLF, BOM and semicolons', () => {
@@ -138,7 +137,7 @@ describe('idempotent import', () => {
   });
   it('skips fills a broker connection already recorded', () => {
     const p = parseImport(TRADOVATE_ORDERS, { tz: NY });
-    const live = p.fills.map((f, i) => ({ ...f, id: 'live' + i, source: 'live' as const, t: f.t + 800 }));
+    const live = p.fills.map((f, i) => ({ ...f, id: 'live' + i, source: 'recorded' as const, t: f.t + 800 }));
     expect(planImport(p, live)).toMatchObject({ add: [], likelyRecorded: 2 });
     expect(planImport(p, live, { keepLikelyRecorded: true }).add).toHaveLength(2);
     // Different account in the file → not the same fill (copy-trading on two accounts).
@@ -151,16 +150,14 @@ describe('backup round trip', () => {
     let d = emptyJournal();
     d.fills = parseImport(RITHMIC, { tz: NY }).fills;
     d.stops.push({ account: 'R123', contract: 'ESZ5', t: d.fills[0].t, price: 5995 });
-    const id = buildTrades(d)[0].id;
-    d = annotate(d, id, { setup: 'ORB', notes: 'patient entry', tags: ['A+'], screenshots: ['data:image/png;base64,iVBORw0KGgo='], grade: 4 }, 1);
-    d.days['2025-11-05'] = { ...d.days['2025-11-05'], plan: { bias: 'long', levels: 'ONH 6001', scenarios: '', maxLoss: 300 }, planCreatedAt: 1, planEditedAfterOpen: null, sessionNotes: 'calm', review: '', rules: { 'No FOMO': true }, sleep: 4, stress: 2, focus: 5 };
-    d.setups.ORB = { name: 'ORB', definition: 'break of the 15m range', criteria: ['volume'], createdAt: 1 };
+    const id = buildTrades(d).trades[0].id;
+    d = testify(d, [{ subject: id, field: 'setup', value: 'ORB' }, { subject: id, field: 'notes', value: 'patient entry' }, { subject: 'day:2025-11-05', field: 'plan', value: { bias: 'long', maxRisk: 300 } }], 1);
     return d;
   };
   it('export → JSON text → restore gives back an identical journal and identical trades', () => {
     const d = doc();
     const text = JSON.stringify(makeBackup(d, Date.UTC(2025, 10, 20)));
-    const r = readBackup(JSON.parse(text));
+    const r = readBackup(JSON.parse(text), 1);
     if ('error' in r) throw new Error(r.error);
     expect(r.warnings).toEqual([]);
     expect(canonical(r.doc)).toBe(canonical(d));
@@ -168,31 +165,32 @@ describe('backup round trip', () => {
     expect(JSON.stringify(makeBackup(r.doc, Date.UTC(2025, 10, 20)))).toBe(text);
   });
   it('rejects damaged or foreign files without changing anything, and flags edits', () => {
-    expect(readBackup({ hello: 1 })).toEqual({ error: 'This is not a Trade Pro journal backup.' });
+    expect(readBackup({ hello: 1 }, 1)).toEqual({ error: 'This is not a Trade Pro journal backup.' });
     const b = makeBackup(doc(), 0);
-    expect(readBackup({ ...b, journal: { ...b.journal, fills: [{ id: 1 }] } })).toMatchObject({ error: expect.stringMatching(/malformed/) });
-    expect(readBackup({ ...b, version: 9 })).toMatchObject({ error: expect.stringMatching(/newer/) });
+    expect(readBackup({ ...b, journal: { ...b.journal, fills: [{ id: 1 }] } }, 1)).toMatchObject({ error: expect.stringMatching(/malformed/) });
+    expect(readBackup({ ...b, version: 9 }, 1)).toMatchObject({ error: expect.stringMatching(/newer/) });
     const edited = JSON.parse(JSON.stringify(b)); edited.journal.fills[0].price += 1;
-    expect(readBackup(edited)).toMatchObject({ warnings: [expect.stringMatching(/Checksum/)] });
-    expect('doc' in readBackup(b.journal)).toBe(true); // a bare journal.json is accepted
+    expect(readBackup(edited, 1)).toMatchObject({ warnings: [expect.stringMatching(/checksum/)] });
+    expect('doc' in readBackup(b.journal, 1)).toBe(true); // a bare journal.json is accepted
   });
-  it('merge adds only what is missing; current notes win', () => {
+  it('merge adds only what is missing and keeps both versions of everything', () => {
     const cur = doc(), inc = doc();
     inc.fills.push(...parseImport(TV, { tz: NY }).fills);
-    inc.annotations[Object.keys(inc.annotations)[0]] = { ...Object.values(inc.annotations)[0], notes: 'different' };
-    const { doc: m, added, conflicts } = mergeJournals(cur, inc);
-    expect(added.fills).toBe(2);
-    expect(conflicts).toBe(1);
-    expect(Object.values(m.annotations)[0].notes).toBe('patient entry');
-    expect(mergeJournals(m, inc).added.fills).toBe(0); // merging twice is a no-op
+    const more = testify(inc, [{ subject: 'day:2025-11-05', field: 'review', value: 'written on the other copy' }], 9);
+    const { doc: m, added, conflicts } = mergeJournals(testify(cur, [{ subject: 'day:2025-11-05', field: 'review', value: 'written here' }], 8), more);
+    expect(added).toMatchObject({ fills: 2, testimony: 1 });
+    expect(conflicts).toBe(0);
+    expect(m.testimony.filter((e) => e.field === 'review').map((e) => e.value)).toEqual(['written here', 'written on the other copy']);
+    expect(verifyChain(m.testimony)).toMatchObject({ ok: true, heads: 2 });
+    expect(notesOf(m.testimony)['day:2025-11-05'].review.n).toBe(2);
+    expect(mergeJournals(m, more).added.fills).toBe(0); // merging twice is a no-op
   });
 });
 
 describe('journal store: import, undo, restore', () => {
   const store = () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'jimp-'));
-    const hub = { rawBars: () => [] } as unknown as MarketHub;
-    return { dir, s: new JournalStore(dir, [], { hub: () => hub, source: () => ({ feed: 'sim', simulated: true, delayed: false, orderFlow: false }), events: () => [], changed: () => {} }) };
+    return { dir, s: new JournalStore(dir, { trades: [], positions: [] }, { writable: true, changed: () => {} }) };
   };
   it('preview changes nothing; commit adds; re-import is a no-op; undo removes; snapshots are kept', async () => {
     const { s, dir } = store();
@@ -200,12 +198,12 @@ describe('journal store: import, undo, restore', () => {
     expect(pv.plan).toMatchObject({ newFills: 3, newTrades: 1, net: 91.64 });
     expect(s.doc.fills).toHaveLength(0);
     const c = await s.importCsv(NT_EXEC, { tz: NY, file: 'exec.csv' }, true);
-    expect(s.trades()).toHaveLength(1);
+    expect(s.trades().trades).toHaveLength(1);
     expect((await s.importCsv(NT_EXEC, { tz: NY }, true)).plan).toMatchObject({ newFills: 0, alreadyImported: 3 });
     expect(s.view().imports).toEqual([expect.objectContaining({ file: 'exec.csv', fills: 3, trades: 1 })]);
     expect(await s.undoImport(c.batchId!)).toEqual({ ok: true, removed: 3 });
-    expect(s.trades()).toHaveLength(0);
-    expect(readdirSync(path.join(dir, 'backups')).filter((f) => f.startsWith('journal-before-'))).toHaveLength(2);
+    expect(s.trades().trades).toHaveLength(0);
+    expect(readdirSync(path.join(dir, 'backups')).filter((f) => f.startsWith('journal-before-'))).toHaveLength(1);
   });
   it('warns when an import leaves a position open', async () => {
     const { s } = store();
@@ -217,13 +215,13 @@ describe('journal store: import, undo, restore', () => {
     await s.importCsv(RITHMIC, { tz: NY }, true);
     const backup = JSON.parse(JSON.stringify(s.backupDoc()));
     await s.importCsv(TV, { tz: NY }, true);
-    expect(s.trades()).toHaveLength(2);
+    expect(s.trades().trades).toHaveLength(2);
     const pv = await s.restore(backup, 'replace', false);
     expect(pv).toMatchObject({ ok: true, current: { fills: 4 }, incoming: { fills: 2 } });
-    expect(s.trades()).toHaveLength(2);
+    expect(s.trades().trades).toHaveLength(2);
     expect(await s.restore(backup, 'replace', true)).toMatchObject({ ok: true, snapshot: expect.stringMatching(/^journal-before-restore-/) });
-    expect(s.trades()).toHaveLength(1);
+    expect(s.trades().trades).toHaveLength(1);
     expect(await s.restore({ nope: true }, 'replace', true)).toMatchObject({ ok: false });
-    expect(s.trades()).toHaveLength(1);
+    expect(s.trades().trades).toHaveLength(1);
   });
 });

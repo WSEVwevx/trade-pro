@@ -5,9 +5,8 @@
  * UTC month a monthly copy. Expiry is by tier and age (Oracle Object Storage lifecycle rules in the cloud,
  * `expired()` for a local folder), so no backup job ever needs permission to delete anything.
  */
-import { groupFills } from '../journal/model';
-import { countsOf, journalChecksum, type BackupCounts } from '../journal/backup';
-import type { JournalDoc } from '../journal/schema';
+import { countsOf, journalChecksum, type BackupCounts, type Extras } from '../journal/backup';
+import { buildTrades, type JournalDoc } from '../journal/doc';
 
 export type Tier = 'hourly' | 'daily' | 'monthly';
 export const TIERS: readonly Tier[] = ['hourly', 'daily', 'monthly'];
@@ -50,16 +49,17 @@ export function latest(names: string[]): string | null {
 }
 
 /** What a restore must reproduce exactly. */
-export interface Fingerprint { checksum: string; counts: BackupCounts; trades: number; net: number }
-export function fingerprint(doc: JournalDoc): Fingerprint {
-  const { trades } = groupFills(doc.fills, doc.settings.fees);
+export interface Fingerprint { checksum: string; counts: BackupCounts; trades: number; net: number; r: number }
+export function fingerprint(doc: JournalDoc, extras: Extras = {}): Fingerprint {
+  const { trades } = buildTrades(doc);
   const net = Math.round(trades.reduce((s, t) => s + t.net, 0) * 100) / 100;
-  return { checksum: journalChecksum(doc), counts: countsOf(doc), trades: trades.length, net };
+  return { checksum: journalChecksum(doc), counts: countsOf(doc, extras), trades: trades.length, net, r: Math.round(trades.reduce((s, t) => s + (t.risk.r ?? 0), 0) * 1000) / 1000 };
 }
 export function compareFingerprints(expected: Fingerprint, got: Fingerprint): string[] {
   const out: string[] = [];
   if (expected.trades !== got.trades) out.push(`trades ${expected.trades} → ${got.trades}`);
   if (expected.net !== got.net) out.push(`net P&L ${expected.net} → ${got.net}`);
+  if (expected.r !== undefined && expected.r !== got.r) out.push(`R ${expected.r} → ${got.r}`);
   for (const k of Object.keys(expected.counts) as (keyof BackupCounts)[]) if (expected.counts[k] !== got.counts[k]) out.push(`${k} ${expected.counts[k]} → ${got.counts[k]}`);
   if (expected.checksum !== got.checksum) out.push(`checksum ${expected.checksum} → ${got.checksum}`);
   return out;

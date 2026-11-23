@@ -32,12 +32,12 @@ describe('replication safety', () => {
   it('a copy missing a file is refused, never marked usable and never promoted', async () => {
     writeFileSync(path.join(dir, 'journal.json'), 'MINE');
     const r = make({}, { role: 'standby', epoch: 1 });
-    const ack = await r.receive(bundle({ 'alerts.json': '[]' }, { 'journal.json': sha('JOURNAL') }));
+    const ack = await r.receive(bundle({ 'push.json': '[]' }, { 'journal.json': sha('JOURNAL') }));
     expect(ack).toMatchObject({ ok: false, reason: expect.stringMatching(/incomplete/) });
-    expect(ack.manifest).toEqual({ 'alerts.json': sha('[]') }); // tells the primary what is really here
+    expect(ack.manifest).toEqual({ 'push.json': sha('[]') }); // tells the primary what is really here
     expect(await r.setRole('primary')).toMatchObject({ ok: false });
     // A handover on an incomplete copy is refused as well.
-    expect(await r.receive(bundle({ 'alerts.json': '[]' }, { 'journal.json': sha('JOURNAL') }, { handover: true, seq: 11 }))).toMatchObject({ ok: false });
+    expect(await r.receive(bundle({ 'push.json': '[]' }, { 'journal.json': sha('JOURNAL') }, { handover: true, seq: 11 }))).toMatchObject({ ok: false });
     expect(r.role).toBe('standby');
     expect(readFileSync(path.join(dir, 'journal.json'), 'utf8')).toBe('MINE');
   });
@@ -62,9 +62,9 @@ describe('replication safety', () => {
   it('overlapping copies are applied one after the other; the newest wins and the folder is consistent', async () => {
     const r = make({}, { role: 'standby', epoch: 1 });
     const big = (c: string) => c.repeat(2_000_000);
-    await Promise.all([r.receive(bundle({ 'journal.json': big('1'), 'alerts.json': '1' }, {}, { seq: 11 })), r.receive(bundle({ 'journal.json': big('2'), 'alerts.json': '2' }, {}, { seq: 12 }))]);
+    await Promise.all([r.receive(bundle({ 'journal.json': big('1'), 'push.json': '1' }, {}, { seq: 11 })), r.receive(bundle({ 'journal.json': big('2'), 'push.json': '2' }, {}, { seq: 12 }))]);
     expect(readFileSync(path.join(dir, 'replica/journal.json'), 'utf8')[0]).toBe('2');
-    expect(readFileSync(path.join(dir, 'replica/alerts.json'), 'utf8')).toBe('2');
+    expect(readFileSync(path.join(dir, 'replica/push.json'), 'utf8')).toBe('2');
   });
 
   it('public mode: a server without the password file cannot be promoted even by hand', async () => {

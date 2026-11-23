@@ -3,7 +3,7 @@ import { mkdtempSync, promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { advance, compareFingerprints, expired, fingerprint, latest, objectName, parseName, tiersFor } from '../shared/ops/backupPlan';
-import { emptyJournal, type JournalDoc } from '../shared/journal/schema';
+import { emptyJournal, testify, type JournalDoc } from '../shared/journal/doc';
 import type { JFill } from '../shared/journal/model';
 import { newKeyPair, readState, restoreTo, runBackup, verifyLatest } from '../server/ops/backup';
 import { LocalDirStore, ParStore } from '../server/ops/store';
@@ -16,8 +16,7 @@ const fill = (side: 1 | -1, qty: number, price: number, t: number): JFill => ({ 
 function journal(): JournalDoc {
   const d = emptyJournal();
   d.fills.push(fill(1, 1, 20000, T0), fill(-1, 1, 20010, T0 + 60_000), fill(-1, 2, 20020, T0 + 120_000), fill(1, 2, 20030, T0 + 180_000));
-  d.annotations['T:F1'] = { setup: 'ORB', strategy: '', notes: 'café ✓ "quoted"', tags: ['a'], screenshots: [], grade: null };
-  return d;
+  return testify(d, [{ subject: 'T:F1', field: 'setup', value: 'ORB' }, { subject: 'T:F1', field: 'notes', value: 'café ✓ "quoted"' }], T0);
 }
 const tmp = () => mkdtempSync(path.join(tmpdir(), 'tp-ops-'));
 
@@ -62,6 +61,8 @@ describe('encrypted backup round trip (local store)', () => {
     const doc = journal();
     const original = JSON.stringify(doc);
     await fs.writeFile(path.join(data, 'journal.json'), original);
+    const media = JSON.stringify({ schemaVersion: 1, items: { x: { mime: 'image/png', at: 1, name: 'a', data: 'AAAA' } } });
+    await fs.writeFile(path.join(data, 'media.json'), media);
     const { identity, recipient } = await newKeyPair();
 
     const r = await runBackup({ dataDir: data, store, recipient, host: 'a', now: T0 });
@@ -79,7 +80,9 @@ describe('encrypted backup round trip (local store)', () => {
     const rebuilt = tmp();
     const back = await restoreTo({ store, identity, targetDir: rebuilt });
     expect(await fs.readFile(back.file, 'utf8')).toBe(original);
-    expect(back.fingerprint).toEqual(fingerprint(doc));
+    expect(await fs.readFile(path.join(rebuilt, 'media.json'), 'utf8')).toBe(media);
+    expect(back.fingerprint).toEqual(fingerprint(doc, { media: JSON.parse(media) }));
+    expect(back.fingerprint.counts.media).toBe(1);
   });
 
   it('refuses to back up a damaged journal and keeps the previous backups', async () => {

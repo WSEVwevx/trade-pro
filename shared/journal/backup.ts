@@ -1,88 +1,72 @@
 /**
- * Full-journal JSON backup: export, validate, and restore by replacing or merging. Pure.
- * A backup is the whole v2 journal document (fills, stops/targets, notes, screenshots, day notes, setups,
- * settings, edit log, frozen market context) wrapped with a format tag and a checksum.
+ * Full backup: export, validate, restore by replacing or merging. Pure. Schema 2 backups made by the old terminal are
+ * validated with their own checksum and then migrated.
  */
-import { loadJournal, SCHEMA_VERSION, type JournalDoc } from './schema';
+import { canonical, emptyJournal, fillKey, verifyChain, type JournalDoc, SCHEMA_VERSION } from './doc';
+import { loadJournal } from './migrate';
 import { fnv } from './importer';
 
 export const BACKUP_FORMAT = 'tradepro-journal-backup';
-export interface Backup { format: typeof BACKUP_FORMAT; version: 1; exportedAt: string; app: 'Trade Pro'; counts: BackupCounts; checksum: string; journal: JournalDoc }
-export interface BackupCounts { fills: number; annotations: number; days: number; setups: number; edits: number; screenshots: number }
+export interface BackupCounts { fills: number; testimony: number; stops: number; imports: number; media: number; barDays: number }
+/** Bars and media travel with the journal as opaque documents. */
+export interface Extras { bars?: unknown; media?: unknown }
+export interface Backup extends Extras { format: typeof BACKUP_FORMAT; version: 2; exportedAt: string; app: 'Trade Pro'; counts: BackupCounts; checksum: string; journal: JournalDoc }
 
-/** Deterministic JSON (sorted keys) so the checksum doesn't depend on key order. */
-export function canonical(v: unknown): string {
-  if (v === null || typeof v !== 'object') return JSON.stringify(v) ?? 'null';
-  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
-  const o = v as Record<string, unknown>;
-  return `{${Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`).join(',')}}`;
-}
-const checksum = (doc: JournalDoc) => { const c = canonical(doc); return fnv(c) + ':' + c.length; };
-export const journalChecksum = checksum;
-
-export const countsOf = (d: JournalDoc): BackupCounts => ({
-  fills: d.fills.length, annotations: Object.keys(d.annotations).length, days: Object.keys(d.days).length, setups: Object.keys(d.setups).length, edits: d.edits.length,
-  screenshots: Object.values(d.annotations).reduce((n, a) => n + (a.screenshots?.length ?? 0), 0),
+const sum = (v: unknown) => { const c = canonical(v); return fnv(c) + ':' + c.length; };
+export const journalChecksum = (doc: JournalDoc) => sum(doc);
+export const countsOf = (d: JournalDoc, x: Extras = {}): BackupCounts => ({
+  fills: d.fills.length, testimony: d.testimony.length, stops: d.stops.length + d.targets.length, imports: d.imports.length,
+  media: Object.keys((x.media as { items?: object } | undefined)?.items ?? {}).length,
+  barDays: Object.values((x.bars as { days?: Record<string, object> } | undefined)?.days ?? {}).reduce((n, o) => n + Object.keys(o).length, 0),
 });
-
-export function makeBackup(doc: JournalDoc, now: number): Backup {
-  return { format: BACKUP_FORMAT, version: 1, exportedAt: new Date(now).toISOString(), app: 'Trade Pro', counts: countsOf(doc), checksum: checksum(doc), journal: doc };
+export function makeBackup(doc: JournalDoc, now: number, extras: Extras = {}): Backup {
+  return { format: BACKUP_FORMAT, version: 2, exportedAt: new Date(now).toISOString(), app: 'Trade Pro', counts: countsOf(doc, extras), checksum: sum(doc), journal: doc, ...extras };
 }
 
-/** Validate a parsed backup file. A bare journal.json (schemaVersion 2) is accepted too. */
-export function readBackup(raw: unknown): { doc: JournalDoc; exportedAt: string | null; warnings: string[] } | { error: string } {
-  if (!raw || typeof raw !== 'object') return { error: 'Not a JSON object.' };
-  const r = raw as Partial<Backup> & { schemaVersion?: number };
+/** Validate a parsed backup file. A bare journal.json (schema 2 or 3) is accepted too. */
+export function readBackup(raw: unknown, now: number): { doc: JournalDoc; from: number; exportedAt: string | null; warnings: string[]; extras: Extras } | { error: string } {
+  if (!raw || typeof raw !== 'object') return { error: 'This is not a JSON object.' };
+  const r = raw as Partial<Backup> & { schemaVersion?: number; version?: number };
   let body: unknown, exportedAt: string | null = null;
   const warnings: string[] = [];
   if (r.format === BACKUP_FORMAT) {
-    if (r.version !== 1) return { error: `Backup version ${String(r.version)} is newer than this app understands.` };
+    if (![1, 2].includes(r.version as number)) return { error: `Backup version ${String(r.version)} is newer than this app understands.` };
     body = r.journal; exportedAt = typeof r.exportedAt === 'string' ? r.exportedAt : null;
   } else if (r.schemaVersion != null) body = raw;
   else return { error: 'This is not a Trade Pro journal backup.' };
   const b = body as { schemaVersion?: number; fills?: unknown };
-  if (!b || typeof b !== 'object' || b.schemaVersion !== SCHEMA_VERSION) return { error: `Unsupported journal schema version ${String(b?.schemaVersion)}.` };
-  if (!Array.isArray(b.fills)) return { error: 'The backup has no fills list.' };
+  if (!b || typeof b !== 'object' || (b.schemaVersion !== 2 && b.schemaVersion !== SCHEMA_VERSION)) return { error: `Unsupported journal schema version ${String(b?.schemaVersion)}.` };
+  if (!Array.isArray(b.fills)) return { error: 'The backup has no list of fills.' };
   const bad = (b.fills as unknown[]).filter((f) => { const x = f as Record<string, unknown>; return !x || typeof x.id !== 'string' || typeof x.account !== 'string' || typeof x.price !== 'number' || typeof x.qty !== 'number' || typeof x.t !== 'number' || (x.side !== 1 && x.side !== -1); }).length;
-  if (bad) return { error: `${bad} fill${bad > 1 ? 's are' : ' is'} malformed — the file may be damaged. Nothing was changed.` };
-  const doc = loadJournal(body);
-  if (r.format === BACKUP_FORMAT && r.checksum && r.checksum !== checksum(body as JournalDoc)) warnings.push('Checksum does not match: the file was edited after export. It still passed validation.');
-  return { doc, exportedAt, warnings };
+  if (bad) return { error: `${bad} fill${bad > 1 ? 's are' : ' is'} malformed: the file may be damaged. Nothing was changed.` };
+  if (r.format === BACKUP_FORMAT && r.checksum && r.checksum !== sum(body)) warnings.push('The checksum does not match: the file was changed after it was exported.');
+  try {
+    const { doc, from } = loadJournal(body, now);
+    const chain = verifyChain(doc.testimony);
+    if (!chain.ok) warnings.push(`${chain.broken.length} testimony entr${chain.broken.length === 1 ? 'y does' : 'ies do'} not match ${chain.broken.length === 1 ? 'its' : 'their'} seal: the text was changed outside the app.`);
+    return { doc, from, exportedAt, warnings, extras: { bars: r.bars, media: r.media } };
+  } catch (e) { return { error: (e as Error).message }; }
 }
 
-/**
- * Merge a backup into the current journal without losing anything from either side:
- * fills/stops/targets are unioned (same key = same record); notes, days and setups from the backup fill in
- * only what the current journal lacks (current wins on conflict, reported); the edit log is unioned.
- */
-export function mergeJournals(cur: JournalDoc, inc: JournalDoc): { doc: JournalDoc; added: Record<string, number>; conflicts: number } {
-  const added: Record<string, number> = { fills: 0, stops: 0, targets: 0, annotations: 0, days: 0, setups: 0, edits: 0, imports_: 0 };
+/** Union of two journals: nothing from either side is lost. Both testimony chains are kept, in time order. */
+export function mergeJournals(cur: JournalDoc, inc: JournalDoc): { doc: JournalDoc; added: { fills: number; stops: number; targets: number; voids: number; testimony: number; imports: number }; conflicts: number } {
+  const added = { fills: 0, stops: 0, targets: 0, voids: 0, testimony: 0, imports: 0 };
   let conflicts = 0;
-  const union = <T>(a: T[], b: T[], key: (x: T) => string, name: string) => {
-    const seen = new Set(a.map(key)), out = [...a];
-    for (const x of b) if (!seen.has(key(x))) { seen.add(key(x)); out.push(x); added[name]++; }
+  const union = <T>(a: T[], b: T[], key: (x: T) => string, name: keyof typeof added) => {
+    const seen = new Map(a.map((x) => [key(x), x])), out = [...a];
+    for (const x of b) { const p = seen.get(key(x)); if (p === undefined) { seen.set(key(x), x); out.push(x); added[name]++; } else if (canonical(p) !== canonical(x)) conflicts++; }
     return out;
   };
-  const fill = (f: JournalDoc['fills'][number]) => f.account + '|' + f.id;
   const ev = (e: JournalDoc['stops'][number]) => `${e.account}|${e.contract}|${e.t}|${e.price}`;
-  const fill_in = <T>(a: Record<string, T>, b: Record<string, T>, name: string) => {
-    const out = { ...a };
-    for (const [k, v] of Object.entries(b)) { if (!(k in out)) { out[k] = v; added[name]++; } else if (canonical(out[k]) !== canonical(v)) conflicts++; }
-    return out;
-  };
   const doc: JournalDoc = {
-    ...cur,
-    fills: union(cur.fills, inc.fills, fill, 'fills'),
-    stops: union(cur.stops, inc.stops, ev, 'stops'),
-    targets: union(cur.targets, inc.targets, ev, 'targets'),
-    annotations: fill_in(cur.annotations, inc.annotations, 'annotations'),
-    days: fill_in(cur.days, inc.days, 'days'),
-    setups: fill_in(cur.setups, inc.setups, 'setups'),
-    derived: { ...inc.derived, ...cur.derived },
-    edits: union(cur.edits, inc.edits, (e) => `${e.t}|${e.tradeId}|${e.field}|${canonical(e.new)}`, 'edits').sort((a, b) => a.t - b.t),
+    ...emptyJournal(),
+    fills: union(cur.fills, inc.fills, fillKey, 'fills'),
+    stops: union(cur.stops, inc.stops, ev, 'stops'), targets: union(cur.targets, inc.targets, ev, 'targets'),
+    voids: union(cur.voids, inc.voids, (v) => `${v.key}|${v.at}|${v.back ? 1 : 0}`, 'voids').sort((a, b) => a.at - b.at),
+    testimony: union(cur.testimony, inc.testimony, (e) => e.h, 'testimony').sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1)),
+    imports: union(cur.imports, inc.imports, (b) => b.id, 'imports'),
     migrated: [...new Set([...cur.migrated, ...inc.migrated])],
-    imports: union(cur.imports, inc.imports, (i) => i.id, 'imports_'),
+    legacy: cur.legacy || inc.legacy ? { from: 2, at: Math.max(cur.legacy?.at ?? 0, inc.legacy?.at ?? 0), derived: { ...inc.legacy?.derived, ...cur.legacy?.derived }, edits: [...(cur.legacy?.edits ?? []), ...(inc.legacy?.edits ?? [])] } : null,
   };
-  delete added.imports_;
   return { doc, added, conflicts };
 }

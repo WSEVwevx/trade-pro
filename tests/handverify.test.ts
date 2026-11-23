@@ -5,7 +5,8 @@
  * charged half per fill. Breakeven band = 1 tick × qty × tick value.
  */
 import { describe, expect, it } from 'vitest';
-import { buildTrades, emptyJournal, type JournalDoc } from '../shared/journal/schema';
+import { buildTrades, emptyJournal, testify, type JournalDoc } from '../shared/journal/doc';
+import { DEFAULT_FEES } from '../shared/journal/model';
 import type { JFill } from '../shared/journal/model';
 import { summarize } from '../shared/journal/metrics';
 import { etTime } from '../shared/journal/spec';
@@ -66,16 +67,14 @@ F.push(fill('c17a', 'H17', 'NQ', 1, 1, 21000, base(17)), fill('c17b', 'H17', 'NQ
 S.push({ account: 'H17', contract: 'NQZ6', t: base(17) + 15_000, price: 20990 });
 // 18. NQ long 2 tagged ORB with assumed risk 8 pt: 12 pt × $20 × 2 = $480 − $9 = $471; 1R = 8 × $20 × 2 = $320 → R 1.471875 (assumed).
 F.push(fill('c18a', 'H18', 'NQ', 1, 2, 21000, base(18)), fill('c18b', 'H18', 'NQ', -1, 2, 21012, base(18) + 5 * MIN));
-doc.annotations['T:c18a'] = { setup: 'ORB', strategy: '', notes: '', tags: [], screenshots: [], grade: null };
-doc.settings.assumedRiskPoints = { ORB: 8 };
 // 19. Two accounts on the same contract, interleaved, never mix:
 //     A: buy 21000 → sell 21004 = $80 − $4.50 = $75.50.  B: sell 21002 → buy 21001 = $20 − $4.50 = $15.50.
 F.push(fill('c19a', 'A', 'NQ', 1, 1, 21000, base(19)), fill('c19b', 'B', 'NQ', -1, 1, 21002, base(19) + MIN), fill('c19c', 'A', 'NQ', -1, 1, 21004, base(19) + 2 * MIN), fill('c19d', 'B', 'NQ', 1, 1, 21001, base(19) + 3 * MIN));
 // 20. Account-specific fee ($3.00 round turn for NQ on account FEE): 3 pt × $20 = $60 − $3 → $57.
 F.push(fill('c20a', 'FEE', 'NQ', 1, 1, 21000, base(20)), fill('c20b', 'FEE', 'NQ', -1, 1, 21003, base(20) + MIN));
-doc.settings.fees = { ...doc.settings.fees, byAccount: { FEE: { NQ: 3 } } };
+const said = testify(doc, [{ subject: 'T:c18a', field: 'setup', value: 'ORB' }, { subject: 'settings', field: 'assumedRiskPoints', value: { ORB: 8 } }, { subject: 'settings', field: 'fees', value: { default: DEFAULT_FEES.default, byAccount: { FEE: { NQ: 3 } } } }], 1);
 
-const trades = buildTrades(doc);
+const { trades } = buildTrades(said);
 const by = (id: string) => { const t = trades.find((x) => x.id === id); if (!t) throw new Error(`no trade ${id}`); return t; };
 
 describe('20 hand-verified trades', () => {

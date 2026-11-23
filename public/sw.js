@@ -3,7 +3,7 @@
  * Caches the app shell (the built page, scripts, styles, icons) so Trade Pro opens without a network, and shows
  * Web Push notifications while the app is closed.
  *
- * It never caches or replays anything under /api/, /ws or /status: market data, orders and account state always
+ * It never caches or replays anything under /api/, /ws or /status: the journal and sign-in state always
  * come live from the gateway, and nothing is queued here. The offline journal copy is kept by the app itself
  * (IndexedDB, opt-in per device), not by this worker.
  */
@@ -66,7 +66,6 @@ self.addEventListener('push', (event) => {
     timestamp: d.t || Date.now(),
     icon: '/icons/icon-192.png',
     badge: '/icons/badge-96.png',
-    requireInteraction: d.kind === 'guardrail',
     data: { url: d.url || '/', kind: d.kind },
   }));
 });

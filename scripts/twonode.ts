@@ -6,7 +6,7 @@
  *   npm run twonode -- --only stop  one scenario (stop | kill | deploy | cut | rebuild | stale)
  *
  * What runs:
- *   server a  gateway + supervisor on :8801, data in .twonode/a      (simulated market data)
+ *   server a  gateway + supervisor on :8801, data in .twonode/a
  *   server b  gateway + supervisor on :8802, data in .twonode/b
  *             Both run in public mode with a test password set on a only: b gets it with its first copy.
  *   :8800     STAND-IN for Caddy: "lb_policy first", active health check GET /api/repl/writable every 2 s,
@@ -18,9 +18,10 @@
  * Deploys run the real scripts/deploy.ts; scripts/fake-ssh.mjs and receiver() below stand in for SSH and the
  * servers' deploy/receiver.sh.
  *
- * A trading client places a paper market order every 500 ms through :8800, flattening as it goes, and a
+ * A writer saves a journal note or a typed trade every 500 ms through :8800 and waits for the answer, and a
  * prober asks :8800 for a writable server every 100 ms. Downtime = the longest run of failed probes.
- * Lost fills = fills in the old primary's journal on disk that are missing from the new primary's journal.
+ * Lost records = fills and testimony in the old primary's journal on disk that are missing from the new primary's.
+ * Lost acknowledged writes = writes answered "saved" that the new primary does not have.
  */
 import { spawn, execFileSync, execSync, type ChildProcess } from 'node:child_process';
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -31,7 +32,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 import WebSocket from 'ws';
-import { DEFAULT_RISK } from '../shared/risk';
 import { Auth } from '../server/auth';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -134,7 +134,7 @@ ctl.listen(CTL, '127.0.0.1');
 // ── Servers ─────────────────────────────────────────────────────────────────
 function envFor(n: Node, extra: Record<string, string> = {}) {
   return {
-    ...process.env, TRADEPRO_DATA: path.join(WORK, n), TRADEPRO_PORT: String(PORT[n]), TRADEPRO_FEED: 'sim', TRADEPRO_NODE: n,
+    ...process.env, TRADEPRO_DATA: path.join(WORK, n), TRADEPRO_PORT: String(PORT[n]), TRADEPRO_NODE: n,
     TRADEPRO_PEER_URL: `http://127.0.0.1:${n === 'a' ? REL.aToB : REL.bToA}`, TRADEPRO_REPL_KEY: KEY,
     TRADEPRO_FENCE_CMD: `node -e "fetch('http://127.0.0.1:${CTL}/n/${n}/fence?node='+process.env.TRADEPRO_PEER_NODE).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"`,
     TRADEPRO_PUBLIC_NAME: 'twonode.duckdns.org', TRADEPRO_DUCKDNS_TOKEN: 'fake-token', TRADEPRO_DUCKDNS_URL: `http://127.0.0.1:${CTL}/n/${n}/duckdns/update`,
@@ -163,8 +163,9 @@ async function waitFor(what: string, fn: () => Promise<boolean>, ms: number) {
   while (Date.now() < end) { if (await fn().catch(() => false)) return true; await sleep(250); }
   throw new Error(`timed out waiting for: ${what}`);
 }
-const replicaFills = (n: Node): number => { try { return (JSON.parse(readFileSync(path.join(WORK, n, 'replica', 'journal.json'), 'utf8')).fills ?? []).length; } catch { return -1; } };
-const fills = (n: Node): string[] => { try { return (JSON.parse(readFileSync(path.join(WORK, n, 'journal.json'), 'utf8')).fills ?? []).map((f: { id: string; account: string }) => `${f.account}:${f.id}`); } catch { return []; } };
+const keysIn = (file: string): string[] => { try { const j = JSON.parse(readFileSync(file, 'utf8')) as { fills?: { id: string; account: string }[]; testimony?: { h: string }[] }; return [...(j.fills ?? []).map((f) => `${f.account}:${f.id}`), ...(j.testimony ?? []).map((e) => e.h)]; } catch { return []; } };
+const replicaRecords = (n: Node): number => keysIn(path.join(WORK, n, 'replica', 'journal.json')).length;
+const records = (n: Node): string[] => keysIn(path.join(WORK, n, 'journal.json'));
 const primaryNow = async (): Promise<Node | null> => ((await state('a'))?.role === 'primary' ? 'a' : (await state('b'))?.role === 'primary' ? 'b' : null);
 
 // ── Load: prober and trading client ────────────────────────────────────────
@@ -189,26 +190,26 @@ async function signIn() {
   }
   if (!TOKEN) throw new Error('test sign-in failed');
 }
-class Trader {
-  placed = 0; accepted = 0; refused: string[] = []; private ws: WebSocket | null = null; private on = true; private side = 1; private timer: NodeJS.Timeout; reconnects = 0;
-  constructor() { this.connect(); this.timer = setInterval(() => this.place(), 500); }
-  private connect() {
-    if (!this.on) return;
-    const ws = new WebSocket(`ws://127.0.0.1:${LB}/ws`);
-    ws.on('message', (raw) => { const m = JSON.parse(String(raw)); if (m.type === 'order.result') { if (m.ok) this.accepted++; else this.refused.push(String(m.reason).slice(0, 80)); } });
-    ws.on('close', () => { if (this.ws === ws) this.ws = null; if (this.on) { this.reconnects++; setTimeout(() => this.connect(), 500); } });
-    ws.on('error', () => undefined);
-    // The harness measures replication, not risk rules: switch the paper risk guard off for the test account.
-    ws.on('open', () => { ws.send(JSON.stringify({ type: 'auth', token: TOKEN })); this.ws = ws; ws.send(JSON.stringify({ type: 'risk.set', settings: { ...DEFAULT_RISK, enabled: false } })); ws.send(JSON.stringify({ type: 'risk.unlock' })); });
+class Writer {
+  sent = 0; saved: string[] = []; refused: string[] = []; private on = true; private busy = false; private timer: NodeJS.Timeout;
+  constructor() { this.timer = setInterval(() => void this.write(), 500); }
+  private async write() {
+    if (!this.on || this.busy) return;
+    this.busy = true;
+    const n = ++this.sent, mark = `w${process.pid}-${Date.now()}-${n}`, now = Date.now();
+    const [url, data] = n % 4 === 0
+      ? ['typed', { account: mark, symbol: 'MNQ', side: 1, qty: 1, entry: 20000, exit: 20001, entryTime: now - 120_000, exitTime: now - 60_000, commission: 1.24, simulated: true }]
+      : ['entries', { entries: [{ subject: 'day:2026-01-05', field: 'sessionNotes', value: mark }] }];
+    try {
+      const r = await fetch(`http://127.0.0.1:${LB}/api/journal/${url}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(data), signal: AbortSignal.timeout(15_000) });
+      const j = (await r.json().catch(() => ({}))) as { ok?: boolean; reason?: string };
+      if (j.ok) this.saved.push(mark); else this.refused.push(String(j.reason ?? `HTTP ${r.status}`).slice(0, 80));
+    } catch (e) { this.refused.push((e as Error).message.slice(0, 80)); }
+    this.busy = false;
   }
-  private place() {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    this.placed++;
-    this.ws.send(JSON.stringify({ type: 'order.place', reqId: this.placed, order: { account: 'PAPER-001', symbol: 'MNQ', side: this.side, qty: 1, type: 'market', tif: 'DAY' } }));
-    this.side = -this.side;
-  }
-  stop() { this.on = false; clearInterval(this.timer); this.ws?.close(); return { placed: this.placed, accepted: this.accepted, refused: this.refused.length, refusedSample: [...new Set(this.refused)].slice(0, 3), reconnects: this.reconnects }; }
+  stop() { this.on = false; clearInterval(this.timer); return { writes: this.sent, saved: this.saved.length, refused: this.refused.length, refusedSample: [...new Set(this.refused)].slice(0, 3) }; }
 }
+const missingMarks = (w: Writer, n: Node): number => { let text = ''; try { text = readFileSync(path.join(WORK, n, 'journal.json'), 'utf8'); } catch { /* none */ } return w.saved.filter((m) => !text.includes(m)).length; };
 
 // ── Scenarios ───────────────────────────────────────────────────────────────
 async function bothUp() {
@@ -227,34 +228,34 @@ async function caughtUp() {
 async function scenarioStop() {
   await bothUp(); const p = (await primaryNow())!, s: Node = p === 'a' ? 'b' : 'a';
   say(`SCENARIO stop: graceful stop of primary ${p} (systemctl stop) under load`);
-  const prober = new Prober(), trader = new Trader();
+  const prober = new Prober(), writer = new Writer();
   await sleep(8000);
-  const before = fills(p).length;
+  const before = records(p).length;
   const t = Date.now(); await stopGraceful(p); const stopMs = Date.now() - t;
   await waitFor(`${s} becomes primary`, async () => (await state(s))?.role === 'primary', 60_000);
   await sleep(8000);
-  const load = trader.stop(), probe = prober.stop();
-  const oldFills = fills(p), newFills = new Set(fills(s));
+  const load = writer.stop(), probe = prober.stop();
+  const oldFills = records(p), newFills = new Set(records(s));
   const lost = oldFills.filter((f) => !newFills.has(f));
   startNode(p); await bothUp();
-  return { scenario: 'stop', primary: p, stopTookMs: stopMs, fillsBeforeStop: before, fillsOnOldPrimary: oldFills.length, fillsOnNewPrimary: newFills.size, lostFills: lost.length, ...probe, ...load };
+  return { scenario: 'stop', primary: p, stopTookMs: stopMs, recordsBeforeStop: before, recordsOnOldPrimary: oldFills.length, recordsOnNewPrimary: newFills.size, lostRecords: lost.length, lostAcknowledged: missingMarks(writer, s), ...probe, ...load };
 }
 async function scenarioKill() {
   await bothUp(); const p = (await primaryNow())!, s: Node = p === 'a' ? 'b' : 'a';
   say(`SCENARIO kill: primary ${p} killed outright (crash / VM gone) under load`);
-  const prober = new Prober(), trader = new Trader();
+  const prober = new Prober(), writer = new Writer();
   await sleep(8000);
   const killedAt = Date.now(); await killTree(p);
   await waitFor(`${s} promotes itself`, async () => (await state(s))?.role === 'primary', 240_000);
   const promotedAfterMs = Date.now() - killedAt;
   await sleep(8000);
-  const load = trader.stop(), probe = prober.stop();
-  const oldFills = fills(p), newFills = new Set(fills(s));
+  const load = writer.stop(), probe = prober.stop();
+  const oldFills = records(p), newFills = new Set(records(s));
   const lost = oldFills.filter((f) => !newFills.has(f));
   const log = await fetch(`http://127.0.0.1:${PORT[s]}/api/repl/log`, { headers: { authorization: `Bearer ${KEY}` } }).then((r) => r.json()).then((j) => j.log.slice(-12).map((l: { t: string; text: string }) => `${l.t} ${l.text}`)).catch(() => []);
   startNode(p); await bothUp();
   const back = await state(p);
-  return { scenario: 'kill', primary: p, promotedAfterMs, fillsOnOldPrimary: oldFills.length, fillsOnNewPrimary: newFills.size, lostFills: lost.length, lostFillIds: lost.slice(0, 5), oldPrimaryRejoinedAs: back?.role, failoverLog: log, ...probe, ...load };
+  return { scenario: 'kill', primary: p, promotedAfterMs, recordsOnOldPrimary: oldFills.length, recordsOnNewPrimary: newFills.size, lostRecords: lost.length, lostAcknowledged: missingMarks(writer, s), lostIds: lost.slice(0, 5), oldPrimaryRejoinedAs: back?.role, failoverLog: log, ...probe, ...load };
 }
 // ── Deploys: the real scripts/deploy.ts, with an emulated receiver instead of SSH ────────────────────
 const TAR = process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:/Windows', 'System32/tar.exe') : 'tar';
@@ -321,23 +322,23 @@ async function deployOnce(kind: string, file: string) {
   const before = (await primaryNow())!, s: Node = before === 'a' ? 'b' : 'a', rels = { a: installed.a.current, b: installed.b.current };
   const alerts0 = events.filter((e) => e.kind === 'alert').length;
   say(`SCENARIO ${kind}: real deploy.ts, primary ${before}, under load`);
-  const prober = new Prober(), trader = new Trader();
+  const prober = new Prober(), writer = new Writer();
   // What the public address serves during the deploy: any answer that is not the app page is seen by users.
   let pages = 0, badPages = 0; const pageTimer = setInterval(async () => { pages++; const ok = await fetch(`http://127.0.0.1:${LB}/`, { signal: AbortSignal.timeout(12_000) }).then(async (r) => r.status === 200 && (await r.text()).includes('id="root"')).catch(() => false); if (!ok) badPages++; }, 500);
   await sleep(3000);
   const d = await runDeploy(file);
   await bothUp(); await sleep(3000);
   clearInterval(pageTimer);
-  const load = trader.stop(), probe = prober.stop(), p2 = (await primaryNow())!;
+  const load = writer.stop(), probe = prober.stop(), p2 = (await primaryNow())!;
   await sleep(1000);
-  const fp = new Set(fills(p2)), other: Node = p2 === 'a' ? 'b' : 'a', lost = fills(other).filter((f) => !fp.has(f)).length;
+  const fp = new Set(records(p2)), other: Node = p2 === 'a' ? 'b' : 'a', lost = records(other).filter((f) => !fp.has(f)).length;
   return { scenario: kind, deployExit: d.code, deploySeconds: d.seconds, said: d.tail, primaryBefore: before, standbyBefore: s, primaryAfter: p2, releaseBefore: rels, releaseAfter: { a: installed.a.current, b: installed.b.current },
-    alerts: events.filter((e) => e.kind === 'alert').slice(alerts0).map((e) => e.detail.slice(0, 160)), publicPageRequests: pages, publicPageBroken: badPages, lostFills: lost, ...probe, ...load };
+    alerts: events.filter((e) => e.kind === 'alert').slice(alerts0).map((e) => e.detail.slice(0, 160)), publicPageRequests: pages, publicPageBroken: badPages, lostRecords: lost, lostAcknowledged: missingMarks(writer, p2), ...probe, ...load };
 }
 async function scenarioDeploy() {
   execFileSync(process.execPath, ['scripts/pack-deploy.mjs'], { cwd: ROOT, stdio: 'ignore' });
   const v1 = makeRelease('v1'), v2 = makeRelease('v2');
-  const crash = makeRelease('crash', (d) => editFile(d, 'server/index.ts', 'const state = loadState();', "throw new Error('deliberately broken release');\nconst state = loadState();"));
+  const crash = makeRelease('crash', (d) => editFile(d, 'server/index.ts', 'const clients = new Map', "throw new Error('deliberately broken release');\nconst clients = new Map"));
   const page = makeRelease('badpage', (d) => writeFileSync(path.join(d, 'dist/index.html'), '<!doctype html><title>broken</title>'));
   // Works as a standby, breaks only once it is the primary: caught by the public smoke test after the switch.
   const late = makeRelease('badprimary', (d) => editFile(d, 'server/index.ts', "if (url.startsWith('/api/')) {", "if (repl.role === 'primary' && url === '/') return json(res, 500, { ok: false });\n  if (url.startsWith('/api/')) {"));
@@ -353,36 +354,36 @@ async function scenarioDeploy() {
 async function scenarioRebuild() {
   await bothUp(); const p = (await primaryNow())!, s: Node = p === 'a' ? 'b' : 'a';
   say(`SCENARIO rebuild: standby ${s} wiped, primary ${p} dies before the first copy`);
-  const want = fills(p).length;
+  const want = records(p).length;
   await stopGraceful(s); rmSync(path.join(WORK, s), { recursive: true, force: true }); mkdirSync(path.join(WORK, s));
   await killTree(p); const t = Date.now(); startNode(s);
   let promoted = false; while (Date.now() - t < 160_000) { const st = await state(s); if (st?.role === 'primary') promoted = true; await sleep(1000); }
   const fenced = events.some((e) => e.kind === 'fence' && e.t >= t);
   startNode(p); await bothUp();
-  await waitFor('the rebuilt server has the data', async () => replicaFills(s) === want && (await state(s))!.hasData === true, 60_000);
-  return { scenario: 'rebuild', emptyServerPromoted: promoted, emptyServerFenced: fenced, primaryAfter: await primaryNow(), fillsBefore: want, fillsOnPrimaryAfter: fills((await primaryNow())!).length, rebuiltReplicaFills: replicaFills(s) };
+  await waitFor('the rebuilt server has the data', async () => replicaRecords(s) === want && (await state(s))!.hasData === true, 60_000);
+  return { scenario: 'rebuild', emptyServerPromoted: promoted, emptyServerFenced: fenced, primaryAfter: await primaryNow(), recordsBefore: want, recordsOnPrimaryAfter: records((await primaryNow())!).length, rebuiltReplicaRecords: replicaRecords(s) };
 }
-/** The old primary comes back alone, after the other server took over and traded on: it must not resume with old data. */
+/** The old primary comes back alone, after the other server took over and was written to: it must not resume with old data. */
 async function scenarioStale() {
   await bothUp(); const p = (await primaryNow())!, s: Node = p === 'a' ? 'b' : 'a';
-  say(`SCENARIO stale: ${p} dies, ${s} takes over and records fills, ${s} dies, then ${p} comes back alone`);
-  const t1 = new Trader(); await sleep(15_000);
+  say(`SCENARIO stale: ${p} dies, ${s} takes over and saves records, ${s} dies, then ${p} comes back alone`);
+  const t1 = new Writer(); await sleep(15_000);
   await killTree(p); t1.stop();
   await waitFor(`${s} promotes itself`, async () => (await state(s))?.role === 'primary', 240_000);
-  const t2 = new Trader(); await sleep(8000); t2.stop(); await sleep(1000);
-  const newer = fills(s).length, older = fills(p).length;
+  const t2 = new Writer(); await sleep(8000); t2.stop(); await sleep(1000);
+  const newer = records(s).length, older = records(p).length;
   await killTree(s); const t = Date.now(), alerts0 = events.filter((e) => e.kind === 'alert').length; startNode(p);
   let promoted = false; while (Date.now() - t < 160_000) { const st = await state(p); if (st?.role === 'primary') promoted = true; await sleep(1000); }
   const fenced = events.some((e) => e.kind === 'fence' && e.t >= t);
   const alerts = events.filter((e) => e.kind === 'alert').slice(alerts0).map((e) => e.detail.slice(0, 200));
   startNode(s); await bothUp();
-  return { scenario: 'stale', oldPrimaryFills: older, newPrimaryFills: newer, stalePromoted: promoted, staleFenced: fenced, alerts, primaryAfter: await primaryNow(), expectedPrimary: s, fillsAfter: fills((await primaryNow())!).length };
+  return { scenario: 'stale', oldPrimaryRecords: older, newPrimaryRecords: newer, stalePromoted: promoted, staleFenced: fenced, alerts, primaryAfter: await primaryNow(), expectedPrimary: s, recordsAfter: records((await primaryNow())!).length };
 }
 async function scenarioCut() {
   await bothUp(); const p = (await primaryNow())!, s: Node = p === 'a' ? 'b' : 'a';
   say(`SCENARIO cut: network to standby ${s} cut for 150 s; primary ${p} must carry on and alert`);
   const alertsBefore = events.filter((e) => e.kind === 'alert').length;
-  const prober = new Prober(), trader = new Trader();
+  const prober = new Prober(), writer = new Writer();
   await sleep(3000);
   cutNode(s); const cutAt = Date.now();
   await waitFor('peer-down alert', async () => events.filter((e) => e.kind === 'alert').length > alertsBefore, 200_000);
@@ -391,9 +392,9 @@ async function scenarioCut() {
   const roles = { [p]: (await state(p))?.role, [s]: (await state(s))?.role };
   healAll();
   await sleep(15_000);
-  const load = trader.stop(), probe = prober.stop();
-  const fp = fills(p).length, fsr = (() => { try { return (JSON.parse(readFileSync(path.join(WORK, s, 'replica', 'journal.json'), 'utf8')).fills ?? []).length; } catch { return -1; } })();
-  return { scenario: 'cut', primary: p, standby: s, alertAfterMs, rolesDuringCut: roles, primaryFills: fp, standbyReplicaFillsAfterHeal: fsr, replicaCaughtUp: fp === fsr, ...probe, ...load, lag: (await state(p))?.lag };
+  const load = writer.stop(), probe = prober.stop();
+  const fp = records(p).length, fsr = replicaRecords(s);
+  return { scenario: 'cut', primary: p, standby: s, alertAfterMs, rolesDuringCut: roles, primaryRecords: fp, standbyReplicaRecordsAfterHeal: fsr, replicaCaughtUp: fp === fsr, ...probe, ...load, lag: (await state(p))?.lag };
 }
 
 async function main() {

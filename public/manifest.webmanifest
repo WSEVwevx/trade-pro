@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Trade Pro",
   "short_name": "Trade Pro",
-  "description": "NQ / ES futures workstation and trading journal",
+  "description": "A private trading journal for NQ and ES futures",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

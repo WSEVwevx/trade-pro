@@ -1,6 +1,6 @@
 /**
- * Self-healing and observability rules. Pure functions only (no clock, no I/O): the gateway, the ops CLI and
- * the tests all call these with explicit times, so the behaviour that decides restarts and phone alerts is
+ * Observability rules. Pure functions only (no clock, no I/O): the gateway, the ops CLI and
+ * the tests all call these with explicit times, so the behaviour that decides phone alerts is
  * tested exactly as it runs.
  */
 
@@ -32,32 +32,6 @@ export function decide(b: Budget, now: number): { decision: BudgetDecision; budg
 export function healthy(b: Budget, now: number): Budget {
   const restarts = b.restarts.filter((t) => now - t < RESTART_WINDOW);
   return b.gaveUpAt === null && restarts.length === b.restarts.length ? b : { restarts, gaveUpAt: null };
-}
-
-// ── Stall detection ──────────────────────────────────────────────────────
-/**
- * How long a feed may go without delivering anything before it counts as stalled. Each threshold is several
- * times the provider's normal cadence, so one slow request never triggers a restart.
- * "Data" means the last successful contact with the provider, not the last new price: on a weekend Yahoo
- * answers every poll with no new bars, and that is healthy.
- * sim: ticks several times a second · yahoo: polled every 20 s. Tradovate is not watched here: the gateway
- * already falls back to the delayed feed the moment its session drops.
- */
-export const STALL_AFTER: Record<string, number> = { sim: 30_000, yahoo: 90_000 };
-
-export interface FeedProbe { id: string; ready: boolean; lastData: number; error: string; startedAt: number }
-export type FeedHealth = { ok: true } | { ok: false; why: string };
-
-export function feedHealth(f: FeedProbe, now: number): FeedHealth {
-  const limit = STALL_AFTER[f.id];
-  if (limit === undefined) return { ok: true }; // providers with nothing to stream (e.g. unconfigured) are not watched
-  if (!f.ready) {
-    // Initial history load failed (or is still running): give it one stall window from start before acting.
-    if (now - f.startedAt < limit) return { ok: true };
-    return { ok: false, why: f.error ? `history load failed: ${f.error}` : 'history never finished loading' };
-  }
-  const since = now - Math.max(f.lastData, f.startedAt);
-  return since > limit ? { ok: false, why: `no data for ${Math.round(since / 1000)} s` } : { ok: true };
 }
 
 // ── Per-minute series ────────────────────────────────────────────────────
@@ -199,11 +173,10 @@ export function gate(state: AlertState, candidates: Alert[], firing: AlertKey[] 
 export interface StatusInput {
   now: number; server: string; role: string; startedAt: number; hostUptimeS: number;
   responseMs: { p50: number | null; p95: number | null; samples: number };
-  feed: { name: string; status: string; simulated: boolean; delayed: boolean; lastData: number; ok: boolean };
+  journal: { readOnly: boolean };
   deploy: { version: string; at: number | null; source: string; release?: string };
   backup: { lastAt: number | null; verifiedAt: number | null; verifyOk: boolean | null };
   cert: { validTo: number | null; checkedAt: number | null; error: string };
-  watchdog: Record<string, { restarts: number; paused: boolean }>;
 }
 export type Overall = 'ok' | 'degraded' | 'down';
 
@@ -215,18 +188,17 @@ export function publicStatus(s: StatusInput) {
   const backupAge = s.backup.lastAt === null ? null : s.now - s.backup.lastAt;
   const certDays = s.cert.validTo === null ? null : certDaysLeft(s.cert.validTo, s.now);
   const problems: string[] = [];
-  if (!s.feed.ok) problems.push('Market data is not updating');
+  if (s.journal.readOnly) problems.push('The journal is read-only');
   if (backupAge !== null && backupAge > 2.5 * HOUR) problems.push('Last backup is overdue');
   if (s.backup.verifyOk === false) problems.push('Last backup check failed');
   if (certDays !== null && certDays < CERT_ALERT_DAYS) problems.push(`Certificate expires in ${certDays} days`);
-  for (const [k, w] of Object.entries(s.watchdog)) if (w.paused) problems.push(`Automatic restarts of ${k} are paused`);
   const overall: Overall = problems.length ? 'degraded' : 'ok';
   return {
     overall, problems,
     generatedAt: new Date(s.now).toISOString(),
     server: { name: s.server, role: s.role, uptimeS: Math.round((s.now - s.startedAt) / 1000), hostUptimeS: Math.round(s.hostUptimeS) },
     responseMs: s.responseMs,
-    feed: { name: s.feed.name, status: s.feed.status, simulated: s.feed.simulated, delayed: s.feed.delayed, lastDataAgeS: s.feed.lastData ? Math.round((s.now - s.feed.lastData) / 1000) : null },
+    journal: { readOnly: s.journal.readOnly },
     deploy: { version: s.deploy.version, at: s.deploy.at ? new Date(s.deploy.at).toISOString() : null, source: s.deploy.source, ...(s.deploy.release ? { release: s.deploy.release } : {}) },
     backup: { lastAt: s.backup.lastAt ? new Date(s.backup.lastAt).toISOString() : null, verifiedAt: s.backup.verifiedAt ? new Date(s.backup.verifiedAt).toISOString() : null, verifyOk: s.backup.verifyOk },
     cert: { daysLeft: certDays, validTo: s.cert.validTo ? new Date(s.cert.validTo).toISOString() : null, checkedAt: s.cert.checkedAt ? new Date(s.cert.checkedAt).toISOString() : null, checked: s.cert.checkedAt !== null && !s.cert.error },

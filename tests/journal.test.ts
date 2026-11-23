@@ -3,14 +3,15 @@ import type { Bar, JournalTrade, Side, Sym } from '../shared/types';
 import { daySchedule, etTime, isCmeOpen, miniEquivalent, rollInfo, sessionBucket, timeBucket15, tradingDate, dowName } from '../shared/journal/spec';
 import { excursion, groupFills, outcomeOf, riskOf, type JFill, type TradeCore } from '../shared/journal/model';
 import { bootstrapMean, summarize, wilson, type StatTrade } from '../shared/journal/metrics';
-import { annotate, buildTrades, emptyJournal, loadJournal, migrateV1 } from '../shared/journal/schema';
+import { buildTrades, emptyJournal, notesOf, testify } from '../shared/journal/doc';
+import { loadJournal, migrateV1 } from '../shared/journal/migrate';
 
 const Z = (s: string) => Date.parse(s + 'Z');
 /** ET wall clock → UTC ms. */
 const et = (date: string, hhmm: string) => { const [y, m, d] = date.split('-').map(Number); const [h, mi] = hhmm.split(':').map(Number); return etTime(y, m - 1, d, h * 60 + mi); };
 let seq = 0;
 const fill = (side: Side, qty: number, price: number, t: number, o: Partial<JFill> = {}): JFill => ({ id: `F${String(++seq).padStart(4, '0')}`, account: 'A', symbol: 'NQ', contract: 'NQZ6', side, qty, price, t, commission: 0, source: 'paper', simulated: true, ...o });
-const bar = (t: number, o: number, h: number, l: number, c: number): Bar => ({ t, o, h, l, c, v: 1, bv: 0, av: 0, n: 1, fp: [] });
+const bar = (t: number, o: number, h: number, l: number, c: number): Bar => ({ t, o, h, l, c, v: 1 });
 
 describe('CME calendar', () => {
   it('converts ET wall clock across DST', () => {
@@ -232,28 +233,27 @@ describe('journal document', () => {
   it('migrates v1 trades losslessly and idempotently without touching the input', () => {
     const input = [legacy(), legacy({ id: 'T2', side: -1, entry: 21010, exit: 21012, pnl: -80, commission: 9, stop: null, target: null, entryTime: et('2026-11-17', '11:00'), exitTime: et('2026-11-17', '11:03') })];
     const before = JSON.stringify(input);
-    const doc = migrateV1(emptyJournal(), input);
+    const doc = migrateV1(emptyJournal(), input, 5000);
     expect(JSON.stringify(input)).toBe(before);
-    expect(migrateV1(doc, input).fills).toHaveLength(4);
-    const trades = buildTrades(doc);
+    expect(migrateV1(doc, input, 6000).fills).toHaveLength(4);
+    const { trades } = buildTrades(doc), n = notesOf(doc.testimony);
     expect(trades).toHaveLength(2);
-    expect(trades[0]).toMatchObject({ gross: 410, costs: 9, net: 401, contract: 'NQZ6', annotation: { setup: 'OR break', notes: 'clean', tags: ['A+'], strategy: 'ORB' } });
+    expect(trades[0]).toMatchObject({ gross: 410, costs: 9, net: 401, contract: 'NQZ6' });
+    expect(['setup', 'notes', 'tags', 'strategy'].map((f) => n[trades[0].id][f].v)).toEqual(['OR break', 'clean', ['A+'], 'ORB']);
     expect(trades[0].risk).toMatchObject({ stop: 20995.25, riskPoints: 5, r: 401 / 200 });
     expect(trades[0].target).toBe(21020.25);
     expect(trades[1]).toMatchObject({ side: -1, gross: -80, net: -89, outcome: 'loss' });
     expect(trades[1].risk.missing).toBe('no-stop');
   });
-  it('logs annotation edits field by field and ignores no-ops', () => {
-    const doc = migrateV1(emptyJournal(), [legacy()]);
-    const id = 'T:T1:in';
-    const d2 = annotate(doc, id, { notes: 'clean', grade: 4 }, 1000);
-    expect(d2.edits).toEqual([{ t: 1000, tradeId: id, field: 'grade', old: null, new: 4 }]);
-    expect(annotate(d2, id, { grade: 4 }, 2000)).toBe(d2);
-    expect(buildTrades(d2)[0].annotation.grade).toBe(4);
+  it('keeps every version of what was written, with the time of each', () => {
+    const doc = migrateV1(emptyJournal(), [legacy()], 500), id = 'T:T1:in';
+    const d2 = testify(doc, [{ subject: id, field: 'notes', value: 'late, sloppy' }], 1000);
+    expect(d2.testimony.filter((e) => e.subject === id && e.field === 'notes').map((e) => e.value)).toEqual(['clean', 'late, sloppy']);
+    expect(notesOf(d2.testimony)[id].notes).toMatchObject({ v: 'late, sloppy', at: 1000, n: 2 });
   });
-  it('loads garbage safely and fills defaults', () => {
-    expect(loadJournal(null).fills).toEqual([]);
-    expect(loadJournal({ schemaVersion: 2, fills: 'x', settings: { beTicks: 2 } })).toMatchObject({ fills: [], settings: { beTicks: 2 } });
-    expect(loadJournal({ schemaVersion: 2 }).settings.fees.default.NQ).toBe(4.5);
+  it('refuses a journal it does not understand instead of starting empty', () => {
+    expect(() => loadJournal(null, 1)).toThrow();
+    expect(() => loadJournal({ schemaVersion: 99, fills: [] }, 1)).toThrow();
+    expect(() => loadJournal({ schemaVersion: 2, fills: 'x' }, 1)).toThrow();
   });
 });
