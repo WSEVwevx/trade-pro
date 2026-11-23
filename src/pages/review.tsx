@@ -9,10 +9,12 @@ import { pct, R, rText } from '../ui/num';
 import { DecisionMap, EvidenceBar, Fog, YearStrip } from '../ui/viz';
 import { consistency, consistencyText, toGrade, toRegrade } from '../../shared/journal/story';
 import { Grade } from './grade';
+import { Comparisons, Mirror, ReviewNav } from './mirror';
 
 export function Review() {
   const { q } = useRoute();
-  return q.get('grade') ? <Grade /> : <Verdict />;
+  const v = q.get('view');
+  return q.get('grade') ? <Grade /> : v === 'mirror' ? <Mirror /> : v === 'compare' ? <Comparisons /> : <Verdict />;
 }
 
 /** Blind grades: how many entries wait, and how consistent my re-grades are with my first grades. */
@@ -40,7 +42,7 @@ function Verdict() {
   const word = v.state === 'skill' ? 'Skill, so far' : v.state === 'harm' ? 'A real loss, so far' : v.state === 'no-data' ? 'Nothing to judge yet' : 'Too early to tell';
   return (
     <div className="page review">
-      <Head q="Skill, luck, or too early to tell?" title={word} sub={<>{v.n} trades with a known stop over {v.days} days · record {d.complete.score}% complete{d.complete.limit === 'none' ? ` · ${held.length ? `${held.length} finding${held.length === 1 ? '' : 's'} held back` : 'findings held back'} until the record is at least 50% complete` : d.complete.limit === 'cautious' ? ' · findings shown with the gap in the record named against them' : ''}</>} />
+      <Head q="Skill, luck, or too early to tell?" title={word} right={<ReviewNav />} sub={<>{v.n} trades with a known stop over {v.days} days · record {d.complete.score}% complete{d.complete.limit === 'none' ? ` · ${held.length ? `${held.length} finding${held.length === 1 ? '' : 's'} held back` : 'findings held back'} until the record is at least 50% complete` : d.complete.limit === 'cautious' ? ' · findings shown with the gap in the record named against them' : ''}</>} />
 
       <section className="sec sec-verdict" aria-label="Verdict">
         <p className="verdict">{v.sentence.replace(/^Too early to tell\. /, '')}</p>

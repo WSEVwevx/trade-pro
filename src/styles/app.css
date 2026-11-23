@@ -506,3 +506,28 @@ textarea { width: 100%; resize: vertical; line-height: var(--lh); font-size: var
   .g-scale .chip-t { min-height: var(--tap); }
   .pc-lv { display: none; }
 }
+
+/* Phase 6 · mirror and comparisons */
+.subnav { display: flex; gap: var(--s4); font-size: var(--fs-s); }
+.subnav a { color: var(--ink-3); text-decoration: none; padding-bottom: var(--s1); border-bottom: var(--rule) solid transparent; }
+.subnav a[aria-current='page'] { color: var(--ink); border-bottom-color: var(--accent); }
+.subnav a:hover { color: var(--ink); }
+.lede { max-width: var(--measure); font-size: var(--fs-m); }
+.luckbar { max-width: var(--measure); margin: var(--s3) 0; }
+.luckbar svg { width: 100%; height: var(--s6); display: block; }
+.lb-luck { fill: var(--fog); opacity: 0.35; }
+.lg-luck { border-top: var(--s2) solid var(--fog); opacity: 0.5; }
+.saydo, .costs { display: grid; max-width: var(--measure); }
+.saydo li, .costs li { display: flex; justify-content: space-between; gap: var(--s4); padding: var(--s2) 0; border-top: var(--hair) solid var(--line); flex-wrap: wrap; }
+.cmp-list { display: grid; }
+.cmp { padding: var(--s2) 0; border-top: var(--hair) solid var(--line); }
+.cmp.found .cmp-v { font-weight: var(--fw-strong); }
+.cmp-row { display: grid; grid-template-columns: minmax(0, 12em) 8em 12em minmax(0, 1fr); gap: var(--s3); align-items: center; }
+.cmp-n { color: var(--ink-3); font-size: var(--fs-s); }
+@media (max-width: 720px) {
+  .cmp-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .cmp-row .ebar { grid-column: 1 / -1; }
+  .subnav { gap: var(--s3); }
+  .tbl-s { display: block; overflow-x: auto; }
+  .saydo li > span:last-child, .costs li > span:last-child { text-align: left; }
+}

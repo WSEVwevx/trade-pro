@@ -12,7 +12,7 @@ const firstTrade = async (page: Page) => { await open(page, 'trades'); await pag
 for (const theme of ['light', 'dark'] as const) {
   test(`WCAG 2.2 AA, ${theme}`, async ({ page }) => {
     const trade = await firstTrade(page);
-    for (const p of ['today', 'trades', 'review', trade, 'settings', 'lab', 'gallery', 'inbox', 'capture?tab=plan', 'capture?tab=import', 'capture?tab=bars', 'capture?tab=statement', 'inbox?review=1', 'review?grade=blind', `${trade}?vs=${trade.slice(6)}`]) {
+    for (const p of ['today', 'trades', 'review', trade, 'settings', 'lab', 'gallery', 'inbox', 'capture?tab=plan', 'capture?tab=import', 'capture?tab=bars', 'capture?tab=statement', 'inbox?review=1', 'review?grade=blind', 'review?view=mirror', 'review?view=compare', `${trade}?vs=${trade.slice(6)}`]) {
       if (p.includes('vs=')) { await open(page, trade, theme); await page.locator('.tw-cmp').first().click(); await expect(page.locator('.cmp-side')).toHaveCount(2); } else
       await open(page, p, theme);
       const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
@@ -155,7 +155,7 @@ test('inbox: "I did not trade" clears the day, with undo', async ({ page }) => {
 
 test('no page scrolls sideways on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const p of ['today', 'inbox', 'capture?tab=plan', 'capture?tab=import', 'capture?tab=bars', 'capture?tab=statement', 'trades', 'review', 'lab', 'letters', 'settings', 'inbox?review=1', 'review?grade=blind', 'trades/one', 'trades/compare']) {
+  for (const p of ['today', 'inbox', 'capture?tab=plan', 'capture?tab=import', 'capture?tab=bars', 'capture?tab=statement', 'trades', 'review', 'lab', 'letters', 'settings', 'inbox?review=1', 'review?grade=blind', 'review?view=mirror', 'review?view=compare', 'trades/one', 'trades/compare']) {
     if (p === 'trades/one') { const tr = await firstTrade(page); await open(page, tr); }
     else if (p === 'trades/compare') { const tr = await firstTrade(page); await open(page, tr); await page.locator('.tw-cmp').first().click(); await expect(page.locator('.cmp-side')).toHaveCount(2); }
     else await open(page, p);
@@ -307,6 +307,25 @@ test('compare two trades from the twins list', async ({ page }) => {
   await expect(page.locator('.phead h1')).toHaveText('Two trades, side by side');
   await expect(page.locator('.cmp-side')).toHaveCount(2);
   await expect(page.locator('.cmp-facts tbody tr').first()).toBeVisible();
+});
+
+test('mirror: luck, calibration, grades, say-vs-do, lessons and costs, each with its n', async ({ page }) => {
+  await open(page, 'review?view=mirror');
+  for (const h of ['Luck and skill, in R', 'How sure I said I was', 'Decisions against outcomes', 'What I said, against what I did', 'Lessons, and whether the mistake came back', 'What it cost']) await expect(page.getByRole('heading', { name: h })).toBeVisible();
+  await expect(page.locator('.mirror')).toContainText('written after the entry and left out');
+  await expect(page.locator('.mirror')).toContainText('not proof the lesson caused it');
+  await page.locator('.saydo a').first().click();
+  await expect(page).toHaveURL(/#\/trades\?.*ids=/);
+  await expect(page.locator('.tr').first()).toBeVisible();
+});
+
+test('comparisons go in the ledger before they are shown', async ({ page }) => {
+  await open(page, 'review?view=compare');
+  const sub = page.locator('.phead');
+  await expect(sub).toContainText(/(\d+) comparisons now, (\d+) ever made/);
+  const [, now, ever] = (await sub.innerText()).match(/(\d+) comparisons now, (\d+) ever made/)!;
+  expect(Number(ever)).toBeGreaterThanOrEqual(Number(now));
+  for (const f of ['Index', 'Contract kind', 'RTH or ETH', 'Session']) await expect(page.getByRole('heading', { name: new RegExp(f) })).toBeVisible();
 });
 
 for (const p of ['today', 'review', 'trades', 'gallery', 'inbox', 'capture?tab=plan']) for (const theme of ['light', 'dark'] as const) {

@@ -10,7 +10,7 @@ import { dateShort, money, Money, R, signed, time } from '../ui/num';
 import { Table, type Col } from '../ui/table';
 import { EvidenceBar, Fingerprint, fingerprintText, RLandscape } from '../ui/viz';
 
-const FILTERS = ['sym', 'side', 'outcome', 'setup', 'r', 'reviewed', 'date', 'from', 'to', 'claim', 'session', 'src'] as const;
+const FILTERS = ['sym', 'side', 'outcome', 'setup', 'r', 'reviewed', 'date', 'from', 'to', 'claim', 'session', 'src', 'ids'] as const;
 
 export function Trades() {
   const snap = useApp((s) => s.snap)!, d = useApp((s) => s.d)!, density = useApp((s) => s.density.trades ?? 'standard'), privacy = useApp((s) => s.privacy);
@@ -18,7 +18,7 @@ export function Trades() {
   const f = Object.fromEntries(FILTERS.map((k) => [k, q.get(k) ?? ''])) as Record<(typeof FILTERS)[number], string>;
   const setupOf = useCallback((t: Trade) => note(snap.notes, t.id, 'setup', ''), [snap]);
   const set = (k: string, v: string | null) => go('trades', { ...Object.fromEntries(FILTERS.map((x) => [x, q.get(x)])), [k]: v, sort: q.get('sort') }, true);
-  const claimIds = useMemo(() => (f.claim ? new Set(d.claims.find((c) => c.key === f.claim)?.ids ?? []) : null), [d, f.claim]);
+  const claimIds = useMemo(() => (f.claim ? new Set(d.claims.find((c) => c.key === f.claim)?.ids ?? []) : f.ids ? new Set(f.ids.split(',')) : null), [d, f.claim, f.ids]);
   const rows = useMemo(() => snap.trades.filter((t) =>
     (!f.sym || t.symbol === f.sym) && (!f.side || (f.side === 'long') === (t.side > 0)) && (!f.outcome || t.outcome === f.outcome) &&
     (!f.setup || setupOf(t) === f.setup) && (!f.r || (f.r === 'none') === (solidR(t) === null)) &&
@@ -70,4 +70,4 @@ export function Trades() {
     </div>
   );
 }
-const label = (k: string, v: string) => k === 'from' ? `from ${dateShort(new Date(Number(v)).toISOString().slice(0, 10))}` : k === 'to' ? `to ${dateShort(new Date(Number(v)).toISOString().slice(0, 10))}` : k === 'r' ? (v === 'none' ? 'no stop' : 'known stop') : k === 'reviewed' ? 'not reviewed' : k === 'claim' ? `check: ${v}` : v;
+const label = (k: string, v: string) => k === 'from' ? `from ${dateShort(new Date(Number(v)).toISOString().slice(0, 10))}` : k === 'to' ? `to ${dateShort(new Date(Number(v)).toISOString().slice(0, 10))}` : k === 'r' ? (v === 'none' ? 'no stop' : 'known stop') : k === 'reviewed' ? 'not reviewed' : k === 'claim' ? `check: ${v}` : k === 'ids' ? `${v.split(',').length} chosen trades` : v;

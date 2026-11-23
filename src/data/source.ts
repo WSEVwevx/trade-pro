@@ -47,6 +47,8 @@ export interface Source {
   /** A local URL for a kept image or recording. */
   mediaUrl(id: string): Promise<string | null>;
   importBars(o: { text: string; file: string; tz: string; symbol?: Sym }, commit: boolean): Promise<BarsResult>;
+  /** Record comparisons about to be shown; returns every comparison ever made (the ledger), these included. */
+  ledger(keys: string[]): Promise<string[]>;
 }
 
 const TOKEN = 'tp.token';
@@ -77,6 +79,7 @@ export const live: Source = {
     return r.ok ? { ok: true } : { ok: false, reason: 'refused' in r && r.refused?.length ? r.refused.map((x) => x.reason).join(' ') : r.reason ?? 'Not saved.' };
   },
   importCsv: (o, commit) => post<ImportResult>('/api/journal/import', { ...o, commit }),
+  async ledger(keys) { await post('/api/journal/ledger', { keys }); return (await api<{ compared: string[] }>('/api/journal/ledger')).compared; },
   async undoImport(id) { const r = await post<{ ok: boolean; reason?: string }>('/api/journal/import/undo', { id }); return r.ok ? { ok: true } : { ok: false, reason: r.reason ?? 'Not undone.' }; },
   importBars: (o, commit) => post<BarsResult>('/api/journal/bars', { ...o, commit }),
   reconcileFile: (o) => post<ReconResult>('/api/journal/import', { ...o, reconcile: true }),
@@ -96,7 +99,7 @@ export const live: Source = {
 export function demo(seed = 7): Source {
   const s = synthJournal({ seed });
   let doc: JournalDoc = s.doc, bars: BarsDoc = s.bars, rev = 0, store = new BarStore(bars), ev = evidenceFrom(store);
-  const end = Date.parse(s.end + 'T21:30:00Z');
+  const end = Date.parse(s.end + 'T21:30:00Z'), compared = new Set<string>();
   let clock = end;
   const now = () => (clock = Math.max(clock + 1000, (doc.testimony.at(-1)?.at ?? 0) + 1000));
   return {
@@ -137,6 +140,7 @@ export function demo(seed = 7): Source {
       void name; return { ok: true, id };
     },
     async mediaUrl(id) { return urls.get(id) ?? null; },
+    async ledger(keys) { for (const k of keys) compared.add(k); return [...compared]; },
     async undoImport(id) { const r = undoStep(doc, id, now()); if (!r.ok) return r; doc = r.next; rev++; return { ok: true }; },
     async importBars(o, commit) {
       const { next, ...r } = barsStep(doc, bars, o.text, o, now());
