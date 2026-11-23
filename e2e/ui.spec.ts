@@ -12,7 +12,8 @@ const firstTrade = async (page: Page) => { await open(page, 'trades'); await pag
 for (const theme of ['light', 'dark'] as const) {
   test(`WCAG 2.2 AA, ${theme}`, async ({ page }) => {
     const trade = await firstTrade(page);
-    for (const p of ['today', 'trades', 'review', trade, 'settings', 'lab', 'gallery', 'inbox', 'capture?tab=plan', 'capture?tab=import', 'capture?tab=bars', 'capture?tab=statement', 'inbox?review=1']) {
+    for (const p of ['today', 'trades', 'review', trade, 'settings', 'lab', 'gallery', 'inbox', 'capture?tab=plan', 'capture?tab=import', 'capture?tab=bars', 'capture?tab=statement', 'inbox?review=1', 'review?grade=blind', `${trade}?vs=${trade.slice(6)}`]) {
+      if (p.includes('vs=')) { await open(page, trade, theme); await page.locator('.tw-cmp').first().click(); await expect(page.locator('.cmp-side')).toHaveCount(2); } else
       await open(page, p, theme);
       const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
       expect(r.violations.map((v) => `${p}: ${v.id} ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([]);
@@ -117,8 +118,8 @@ test('an intent ticket written before the trade joins it and gives it R', async 
   await page.locator('.tr').first().click();
   await expect(page.locator('.figures')).toContainText('+1.98');
   await expect(page.locator('.figures')).toContainText('stop typed before entry');
-  await expect(page.locator('.sec-words')).toContainText('Intent ticket');
-  await expect(page.locator('.sec-words')).toContainText('10 min before entry');
+  await expect(page.locator(".sec-story")).toContainText('Intent ticket');
+  await expect(page.locator(".sec-story")).toContainText('10 min before entry');
   // The synthetic bars sit at another price: the page says so instead of measuring from them.
   await expect(page.locator('.sec-chart')).toContainText('do not contain these fills');
 });
@@ -154,8 +155,10 @@ test('inbox: "I did not trade" clears the day, with undo', async ({ page }) => {
 
 test('no page scrolls sideways on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const p of ['today', 'inbox', 'capture?tab=plan', 'capture?tab=import', 'capture?tab=bars', 'capture?tab=statement', 'trades', 'review', 'lab', 'letters', 'settings', 'inbox?review=1']) {
-    await open(page, p);
+  for (const p of ['today', 'inbox', 'capture?tab=plan', 'capture?tab=import', 'capture?tab=bars', 'capture?tab=statement', 'trades', 'review', 'lab', 'letters', 'settings', 'inbox?review=1', 'review?grade=blind', 'trades/one', 'trades/compare']) {
+    if (p === 'trades/one') { const tr = await firstTrade(page); await open(page, tr); }
+    else if (p === 'trades/compare') { const tr = await firstTrade(page); await open(page, tr); await page.locator('.tw-cmp').first().click(); await expect(page.locator('.cmp-side')).toHaveCount(2); }
+    else await open(page, p);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), p).toBeLessThanOrEqual(0);
   }
 });
@@ -237,6 +240,73 @@ test('a picture on a trade, with a mark', async ({ page }) => {
   await expect(d.locator('.marks')).toContainText('box: Failed here');
   await d.getByRole('button', { name: 'Save marks' }).click();
   await expect(page.locator('.thumb')).toHaveAttribute('aria-label', /1 mark/);
+});
+
+test('leakage: the blind grade page shows nothing from after the entry', async ({ page }) => {
+  await open(page, 'review?grade=blind');
+  const seen: { id: string; entry: number; text: string; last: number }[] = [];
+  for (let k = 0; k < 6; k++) {
+    const card = page.locator('.blind');
+    await expect(card.locator('.pchart, .quiet').first()).toBeVisible();
+    const id = (await card.getAttribute('data-trade'))!, entry = Number(await card.getAttribute('data-entry'));
+    const last = Number((await card.locator('.pchart').getAttribute('data-last-bar').catch(() => null)) ?? 0);
+    seen.push({ id, entry, last, text: await page.locator('main, .page').first().innerText() });
+    await card.getByRole('button', { name: 'Skip' }).click();
+  }
+  expect(seen.filter((x) => x.last > 0).length).toBeGreaterThan(3);
+  for (const x of seen) {
+    expect(x.last + 60_000).toBeLessThanOrEqual(x.entry);   // no bar that was not complete at the entry
+    expect(x.text).not.toMatch(/\$|\bR\b|Net|Out |exit|after exit|during the trade/);
+    await open(page, `trade/${encodeURIComponent(x.id)}`);
+    const net = (await page.locator('.fig.hero dd').innerText()).trim();
+    const out = (await page.locator('.st-did .word').last().innerText()).match(/at ([\d,]+\.\d\d)/)?.[1];
+    expect(x.text).not.toContain(net);
+    const entryPx = (await page.locator('.st-did .word').first().innerText()).match(/at ([\d,]+\.\d\d)/)?.[1];
+    // An exit at the stop or target known at the entry is not later information.
+    if (out && out !== entryPx && !x.text.includes(`stop ${out}`) && !x.text.includes(`target ${out}`)) expect(x.text).not.toContain(out);
+  }
+});
+
+test('grade blind with the keys, then the grade shows beside my consistency', async ({ page }) => {
+  await open(page, 'review?grade=blind');
+  const id = (await page.locator('.blind').getAttribute('data-trade'))!;
+  await page.keyboard.press('4');
+  await expect(page.getByRole('radio', { name: /4 Good/ })).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('#g-n')).toContainText('2 of');
+  await open(page, `trade/${encodeURIComponent(id)}`);
+  await expect(page.locator('.rev-form')).toContainText('Blind grade 4/5');
+  await expect(page.locator('.rev-form')).toContainText('my consistency is unknown');
+});
+
+test('replay: keys and scrubber show only the past', async ({ page }) => {
+  const trade = await firstTrade(page);
+  await open(page, trade);
+  const rp = page.locator('.replay');
+  await rp.focus();
+  await page.keyboard.press('Home');
+  const at0 = await rp.locator('.rp-at').innerText();
+  await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight'); await page.keyboard.press('Shift+ArrowRight');
+  const at1 = await rp.locator('.rp-at').innerText();
+  const mins = (s: string) => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+  expect(mins(at1) - mins(at0)).toBe(12);
+  expect(await rp.locator('.pc-fill').count()).toBe(0);           // an hour before the entry: no fills yet
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(2000);
+  await page.keyboard.press('Space');
+  expect(mins(await rp.locator('.rp-at').innerText())).toBeGreaterThan(mins(at1));
+  await page.keyboard.press('End');
+  expect(await rp.locator('.pc-fill').count()).toBeGreaterThan(1);
+});
+
+test('compare two trades from the twins list', async ({ page }) => {
+  const trade = await firstTrade(page);
+  await open(page, trade);
+  await page.locator('.tw-cmp').first().click();
+  await expect(page).toHaveURL(/vs=/);
+  await expect(page.locator('.phead h1')).toHaveText('Two trades, side by side');
+  await expect(page.locator('.cmp-side')).toHaveCount(2);
+  await expect(page.locator('.cmp-facts tbody tr').first()).toBeVisible();
 });
 
 for (const p of ['today', 'review', 'trades', 'gallery', 'inbox', 'capture?tab=plan']) for (const theme of ['light', 'dark'] as const) {

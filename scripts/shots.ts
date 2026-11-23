@@ -14,7 +14,7 @@ const SIZES = [{ k: 'desk', w: 1440, h: 900 }, { k: 'wide', w: 1920, h: 1080 }, 
 const THEMES = ['light', 'dark'] as const;
 const s = synthJournal(), { trades } = buildTrades(s.doc, evidenceFrom(new BarStore(s.bars)));
 const trade = [...trades].reverse().find((t) => t.path && t.held) ?? trades.at(-1)!;
-const PAGES: Record<string, string> = { today: 'today', review: 'review', trade: `trade/${encodeURIComponent(trade.id)}`, trades: 'trades', inbox: 'inbox', plan: 'capture?tab=plan', import: 'capture?tab=import', bars: 'capture?tab=bars', statement: 'capture?tab=statement', queue: 'inbox?review=1' };
+const PAGES: Record<string, string> = { today: 'today', review: 'review', trade: `trade/${encodeURIComponent(trade.id)}`, trades: 'trades', inbox: 'inbox', plan: 'capture?tab=plan', import: 'capture?tab=import', bars: 'capture?tab=bars', statement: 'capture?tab=statement', queue: 'inbox?review=1', grade: 'review?grade=blind', compare: `trade/${encodeURIComponent(trade.id)}?vs=${encodeURIComponent(trades.filter((x) => x.id !== trade.id && x.symbol === trade.symbol && x.path).at(-1)!.id)}` };
 
 mkdirSync(out, { recursive: true });
 const browser = await chromium.launch();

@@ -211,7 +211,7 @@ async function journalRoute(url: string, req: IncomingMessage, res: ServerRespon
       if (!t) return json(res, 404, { ok: false, reason: 'Trade not found' });
       const s = journal.barStore(), src = s.source(t.symbol, t.tradingDate);
       if (q.has('blind')) return json(res, 200, { ok: true, ...blindView(t, journal.doc, s) });
-      return bigJson(req, res, JSON.stringify({ ok: true, bars: src ? s.around(src.sym, t.tradingDate) : [], source: src, context: s.context(t), history: journal.history(t.id), fills: journal.fillsOf(t) }));
+      return bigJson(req, res, JSON.stringify({ ok: true, bars: src ? s.around(src.sym, t.tradingDate) : [], source: src, context: s.context(t), history: journal.historyOf(t), fills: journal.fillsOf(t) }));
     }
     if (p === '/day') {
       const sym = q.get('symbol'), date = q.get('date') ?? '';

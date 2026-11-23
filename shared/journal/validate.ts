@@ -64,7 +64,7 @@ const SUBJECTS: { re: RegExp; fields: Record<string, Check> }[] = [
   { re: /^day:\d{4}-\d{2}-\d{2}$/, fields: DAYF },
   { re: /^settings$/, fields: SETTINGS },
   { re: /^setup:.{1,60}$/, fields: SETUP },
-  { re: /^grade:T:.{1,160}$/, fields: { blind: GRADE } },
+  { re: /^grade:T:.{1,160}$/, fields: { blind: GRADE, again: GRADE } },
   { re: /^intent:[a-z0-9]{4,30}$/, fields: { ticket: INTENT, withdrawn: text(300) } },
   { re: /^missed:[a-z0-9]{4,30}$/, fields: { record: MISSED, withdrawn: text(300) } },
   { re: /^hyp:[a-z0-9]{4,30}$/, fields: { sealed: HYP, verdict: text(300), withdrawn: text(300) } },

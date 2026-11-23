@@ -7,8 +7,30 @@ import { useApp } from '../state';
 import { Head } from '../ui/chrome';
 import { pct, R, rText } from '../ui/num';
 import { DecisionMap, EvidenceBar, Fog, YearStrip } from '../ui/viz';
+import { consistency, consistencyText, toGrade, toRegrade } from '../../shared/journal/story';
+import { Grade } from './grade';
 
 export function Review() {
+  const { q } = useRoute();
+  return q.get('grade') ? <Grade /> : <Verdict />;
+}
+
+/** Blind grades: how many entries wait, and how consistent my re-grades are with my first grades. */
+function Grades() {
+  const snap = useApp((s) => s.snap)!;
+  const n = useMemo(() => ({ todo: toGrade(snap.trades, snap.notes).length, again: toRegrade(snap.trades, snap.notes, snap.now).length, cons: consistency(snap.trades, snap.notes) }), [snap]);
+  return (
+    <div className="grades">
+      <p>Entries are graded from what was known at the moment of entry, with the result hidden; weeks later they are graded again without labels. My grades are used only beside this: {consistencyText(n.cons)}.</p>
+      <p className="row-start">
+        {n.todo ? <a className="btn" href={href('review', { grade: 'blind' })}>Grade {n.todo} entr{n.todo === 1 ? 'y' : 'ies'} blind</a> : <span className="muted">Every entry has a blind grade.</span>}
+        {n.again ? <a className="btn" href={href('review', { grade: 'again' })}>Re-grade {n.again}, unlabelled</a> : <span className="muted">Nothing to re-grade yet (two weeks after a first grade).</span>}
+      </p>
+    </div>
+  );
+}
+
+function Verdict() {
   const snap = useApp((s) => s.snap)!, d = useApp((s) => s.d)!, { q } = useRoute();
   const v = d.verdict, focus = q.get('claim');
   const rs = useMemo(() => snap.trades.filter((t) => solidR(t) !== null).sort((a, b) => a.entryTime - b.entryTime).map((t) => solidR(t)!), [snap]);
@@ -29,6 +51,11 @@ export function Review() {
           <div><dt>95% range</dt><dd className="num">{v.interval ? `${rText(v.interval.lo)} to ${rText(v.interval.hi)}` : '—'}</dd></div>
           {v.more !== null ? <div><dt>Trades to know</dt><dd className="num">about {v.more} more</dd></div> : null}
         </dl>
+      </section>
+
+      <section className="sec sec-grades" aria-labelledby="gr-h">
+        <h2 id="gr-h" className="label">My own judgement</h2>
+        <Grades />
       </section>
 
       <section className="sec sec-fog" aria-labelledby="fog-h">

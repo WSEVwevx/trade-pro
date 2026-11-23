@@ -14,6 +14,7 @@ import { asKnown, buildTrades, canonical, emptyJournal, fillKey, liveFills, note
 import { loadJournal, migrateV1, readV2, type DocV2 } from '../shared/journal/migrate';
 import { BarStore, addBars, emptyBars, evidenceFrom, loadBars, parseBars, type BarsDoc } from '../shared/journal/bars';
 import { refusal } from '../shared/journal/blind';
+import { tradeFills, tradeHistory } from '../shared/journal/story';
 import { countsOf, makeBackup, mergeJournals, readBackup, type Backup } from '../shared/journal/backup';
 import type { ImportOptions } from '../shared/journal/importer';
 import { barsStep, importStep, reconStep, undoStep, type ImportSummary } from '../shared/journal/apply';
@@ -346,7 +347,9 @@ export class JournalStore {
     };
   }
   history(subject: string) { return this.doc.testimony.filter((e) => e.subject === subject || e.subject === `grade:${subject}`); }
-  fillsOf(t: Trade): JFill[] { const ids = new Set(t.fillIds); return this.doc.fills.filter((f) => f.account === t.account && ids.has(f.id)); }
+  /** A trade's words, blind grades, intent ticket and the day's plan, in writing order. */
+  historyOf(t: Trade) { return tradeHistory(this.doc, t); }
+  fillsOf(t: Trade): JFill[] { return tradeFills(this.doc, t); }
   barStore() { return this.store; }
   find(id: string): Trade | null { return this.trades().trades.find((t) => t.id === id) ?? null; }
   checksum() { return primaryChecksum(this.doc); }

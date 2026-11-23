@@ -43,5 +43,11 @@ export const planLock = (date: string): number => { const s = daySchedule(date);
 export function refusal(notes: Notes, e: NewEntry, now: number): string | null {
   if (e.subject.startsWith('day:') && e.field === 'plan' && now >= planLock(e.subject.slice(4)) && e.wrote === undefined) return 'The plan locked at the open. Use the session notes instead.';
   if ((e.field === 'sealed' || e.field === 'protocol') && notes[e.subject]?.[e.field] !== undefined) return 'This is sealed and cannot be changed. Withdraw it and write a new one.';
+  if (e.subject.startsWith('grade:') && e.field === 'blind' && notes[e.subject]?.blind !== undefined) return 'A blind grade is kept as first given. Re-grade it in two weeks instead.';
+  if (e.subject.startsWith('grade:') && e.field === 'again') {
+    const g = notes[e.subject]?.blind;
+    if (!g) return 'Grade it blind first.';
+    if (now - g.at < 14 * 86_400_000) return 'A re-grade counts only two weeks or more after the first grade.';
+  }
   return null;
 }

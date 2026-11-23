@@ -1,0 +1,29 @@
+{
+ "trade": "T:S0341a",
+ "shots": [
+  "ledger-trade-desk-light.png",
+  "ledger-grade-desk-light.png",
+  "ledger-compare-desk-light.png",
+  "ledger-trade-wide-light.png",
+  "ledger-grade-wide-light.png",
+  "ledger-compare-wide-light.png",
+  "ledger-trade-tab-light.png",
+  "ledger-grade-tab-light.png",
+  "ledger-compare-tab-light.png",
+  "ledger-trade-phone-light.png",
+  "ledger-grade-phone-light.png",
+  "ledger-compare-phone-light.png",
+  "ledger-trade-desk-dark.png",
+  "ledger-grade-desk-dark.png",
+  "ledger-compare-desk-dark.png",
+  "ledger-trade-wide-dark.png",
+  "ledger-grade-wide-dark.png",
+  "ledger-compare-wide-dark.png",
+  "ledger-trade-tab-dark.png",
+  "ledger-grade-tab-dark.png",
+  "ledger-compare-tab-dark.png",
+  "ledger-trade-phone-dark.png",
+  "ledger-grade-phone-dark.png",
+  "ledger-compare-phone-dark.png"
+ ]
+}

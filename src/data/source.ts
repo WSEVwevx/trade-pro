@@ -8,7 +8,8 @@ import { journalNotes } from '../../shared/journal/intent';
 import { refusal } from '../../shared/journal/blind';
 import { barsStep, importStep, reconStep, undoStep, type BarsStep, type ImportSummary, type ReconStep } from '../../shared/journal/apply';
 import type { Mapping } from '../../shared/journal/importer';
-import type { OpenPosition } from '../../shared/journal/model';
+import type { JFill, OpenPosition } from '../../shared/journal/model';
+import { tradeFills, tradeHistory } from '../../shared/journal/story';
 import { tradingDate } from '../../shared/journal/spec';
 import { synthJournal } from '../../shared/synth/journal';
 import type { Bar, Sym } from '../../shared/types';
@@ -23,7 +24,7 @@ export interface Snapshot {
   /** The trading date "today" means: the real clock live, the last synthetic session in the demo. */
   today: string; now: number;
 }
-export interface TradeDetail { bars: Bar[]; source: { sym: Sym; proxy: boolean } | null; history: Testimony[] }
+export interface TradeDetail { bars: Bar[]; source: { sym: Sym; proxy: boolean } | null; history: Testimony[]; fills: JFill[] }
 export interface ImportOpts { text: string; file: string; preset: string; tz: string; account?: string; simulated?: boolean; mapping?: Mapping; dateOrder?: 'auto' | 'mdy' | 'dmy' }
 export type ImportResult = { ok: true; plan: ImportSummary; batchId?: string } | { ok: false; reason: string };
 export type ReconResult = ({ ok: true } & ReconStep) | { ok: false; reason: string };
@@ -69,7 +70,7 @@ const MEDIA = /^(image\/(png|jpeg|webp|gif)|audio\/(webm|ogg|mp4|mpeg|wav))$/;
 export const live: Source = {
   kind: 'live', label: '',
   async load() { const v = await api<Omit<Snapshot, 'today' | 'now'> & { at: number }>('/api/journal'); return { ...v, today: tradingDate(v.at), now: v.at }; },
-  async trade(t) { const r = await api<TradeDetail>(`/api/journal/trade?id=${encodeURIComponent(t.id)}`); return { bars: r.bars, source: r.source, history: r.history }; },
+  async trade(t) { const r = await api<TradeDetail>(`/api/journal/trade?id=${encodeURIComponent(t.id)}`); return { bars: r.bars, source: r.source, history: r.history, fills: r.fills ?? [] }; },
   async day(sym, date) { return (await api<{ bars: Bar[] }>(`/api/journal/day?symbol=${sym}&date=${date}`)).bars; },
   async testify(list) {
     const r = await post<{ ok: boolean; refused?: { reason: string }[]; reason?: string }>('/api/journal/entries', { entries: list });
@@ -98,7 +99,6 @@ export function demo(seed = 7): Source {
   const end = Date.parse(s.end + 'T21:30:00Z');
   let clock = end;
   const now = () => (clock = Math.max(clock + 1000, (doc.testimony.at(-1)?.at ?? 0) + 1000));
-  const history = (id: string) => { const intent = journalNotes(doc)[id]?.intent?.v; return doc.testimony.filter((e) => e.subject === id || e.subject === `grade:${id}` || e.subject === intent); };
   return {
     kind: 'demo', label: 'SYNTHETIC',
     async load() {
@@ -111,7 +111,7 @@ export function demo(seed = 7): Source {
         today: s.end, now: end,
       };
     },
-    async trade(t) { const src = store.source(t.symbol, t.tradingDate); return { bars: src ? store.day(src.sym, t.tradingDate) : [], source: src, history: history(t.id) }; },
+    async trade(t) { const src = store.source(t.symbol, t.tradingDate); return { bars: src ? store.around(src.sym, t.tradingDate) : [], source: src, history: tradeHistory(doc, t), fills: tradeFills(doc, t) }; },
     async day(sym, date) { const src = store.source(sym, date); return src ? store.day(src.sym, date) : []; },
     async testify(list) {
       const at = now(), notes = journalNotes(doc), why = list.map((e) => refusal(notes, e, at)).filter(Boolean);
