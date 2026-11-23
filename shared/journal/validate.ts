@@ -69,6 +69,7 @@ const SUBJECTS: { re: RegExp; fields: Record<string, Check> }[] = [
   { re: /^missed:[a-z0-9]{4,30}$/, fields: { record: MISSED, withdrawn: text(300) } },
   { re: /^hyp:[a-z0-9]{4,30}$/, fields: { sealed: HYP, verdict: text(300), withdrawn: text(300) } },
   { re: /^exp:[a-z0-9]{4,30}$/, fields: { protocol: EXPERIMENT, assign: shape({ key: text(80), arm: one('do', 'control'), draw: text(64) }), comply: shape({ key: text(80), followed: bool, note: text(300) }), stop: text(300) } },
+  { re: /^exp:[a-z0-9]{4,30}:\d{4}-\d{2}-\d{2}$/, fields: { assign: shape({ key: text(80), arm: one('do', 'control'), draw: text(64) }), comply: shape({ key: text(80), followed: bool, note: text(300) }) } },
   { re: /^insight:[a-z0-9]{4,60}$/, fields: { made: map((v) => v, 40), checked: map((v) => v, 20), retracted: text(600), seen: bool } },
   { re: /^ledger$/, fields: { compared: list(text(200), 2000) } },
   { re: /^letter:[a-z]+:[0-9W-]{4,12}$/, fields: { read: bool, reply: text(4000) } },

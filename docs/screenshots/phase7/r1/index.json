@@ -1,0 +1,21 @@
+{
+ "trade": "T:S0341a",
+ "shots": [
+  "ledger-lab-desk-light.png",
+  "ledger-today-desk-light.png",
+  "ledger-lab-wide-light.png",
+  "ledger-today-wide-light.png",
+  "ledger-lab-tab-light.png",
+  "ledger-today-tab-light.png",
+  "ledger-lab-phone-light.png",
+  "ledger-today-phone-light.png",
+  "ledger-lab-desk-dark.png",
+  "ledger-today-desk-dark.png",
+  "ledger-lab-wide-dark.png",
+  "ledger-today-wide-dark.png",
+  "ledger-lab-tab-dark.png",
+  "ledger-today-tab-dark.png",
+  "ledger-lab-phone-dark.png",
+  "ledger-today-phone-dark.png"
+ ]
+}

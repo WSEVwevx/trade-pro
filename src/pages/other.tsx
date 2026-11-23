@@ -1,4 +1,4 @@
-/** LAB, LETTERS (built in Phases 7 and 8), SETTINGS and the component gallery. */
+/** LETTERS (built in Phase 8), SETTINGS and the component gallery. */
 import { useMemo } from 'react';
 import { useApp } from '../state';
 import { token } from '../data/source';
@@ -8,14 +8,6 @@ import { EvidenceBar, Fingerprint, Fog, SessionRibbon, YearStrip } from '../ui/v
 import { Table } from '../ui/table';
 import { solidR } from '../../shared/journal/doc';
 
-export function Lab() {
-  return (
-    <div className="page lab">
-      <Head q="What one thing do I try next?" title="Lab" />
-      <p className="quiet measure">Experiments arrive here: one behaviour, a control, days chosen at random, and a result that says how sure it is. Until then, Review names the one thing worth testing.</p>
-    </div>
-  );
-}
 export function Letters() {
   return (
     <div className="page letters">

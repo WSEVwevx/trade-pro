@@ -328,6 +328,38 @@ test('comparisons go in the ledger before they are shown', async ({ page }) => {
   for (const f of ['Index', 'Contract kind', 'RTH or ETH', 'Session']) await expect(page.getByRole('heading', { name: new RegExp(f) })).toBeVisible();
 });
 
+test('lab: the arm for the day, the answer with its interval, stop, then design and seal the next one from Review', async ({ page }) => {
+  await open(page, 'lab');
+  const arm = await page.locator('.arm').getAttribute('data-arm');
+  expect(['do', 'control']).toContain(arm);
+  await expect(page.locator('.lab-sentence')).toContainText(/pairs/);
+  await expect(page.locator('.sec-answer .ebar')).toBeVisible();
+  await expect(page.locator('.ld').first()).toBeVisible();
+  // Today shows the same arm.
+  await page.locator('.nav a', { hasText: 'Today' }).first().click().catch(() => page.goto(page.url().replace('#/lab', '#/today')));
+  await expect(page).toHaveURL(/#\/today/);
+  await expect(page.locator(`.trying[data-arm="${arm}"]`)).toBeVisible();
+  // Answer a follow-up, then stop.
+  await page.goto(page.url().replace(/#\/today[^]*/, '#/lab?demo&theme=light&from=revenge'));
+  await expect(page.locator('.phead h1')).toHaveText('Wait for the close');
+  const asks = await page.locator('.lab-ask li').count();
+  if (asks) { const first = await page.locator('.lab-ask li').first().innerText(); await page.locator('.lab-ask li').first().getByRole('button').first().click(); await expect(page.locator('.lab-ask li').first()).not.toHaveText(first); await expect(page.locator('.sec-follow > p').first()).toContainText(/followed: \d+ of \d+/); }
+  await page.getByText('Stop the experiment').click();
+  await page.getByLabel('Why I am stopping').fill('Checking the stop');
+  await page.getByRole('button', { name: 'Stop it' }).click();
+  await expect(page.locator('.phead h1')).toHaveText('Lab');
+  await expect(page.locator('.lab-past')).toContainText('Checking the stop');
+  await expect(page.locator('.lab-from')).toContainText('From Review');
+  await expect(page.getByLabel('Name')).toHaveValue('A pause after a loss');
+  const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+  expect(r.violations.map((v) => v.id)).toEqual([]);
+  await page.getByRole('button', { name: 'Seal and start' }).click();
+  await expect(page.locator('.phead h1')).toHaveText('A pause after a loss');
+  await expect(page.locator('.sec-today-arm')).toContainText(/Not an experiment day\. The next is/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+});
+
 for (const p of ['today', 'review', 'trades', 'gallery', 'inbox', 'capture?tab=plan']) for (const theme of ['light', 'dark'] as const) {
   test(`looks the same: ${p} ${theme}`, async ({ page }) => {
     await open(page, p, theme);

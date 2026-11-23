@@ -8,6 +8,8 @@ import { daySchedule, etTime, rollInfo, tradingDate } from '../journal/spec';
 import { emptyJournal, testify, type JournalDoc, type NewEntry } from '../journal/doc';
 import { emptyBars, packDay, dateStart, priorDate, type BarsDoc } from '../journal/bars';
 import type { JFill } from '../journal/model';
+import { arms, drawOf, tradingDaysAfter } from '../lab/lab';
+import { sha256 } from '../evidence/sha256';
 import { INSTRUMENTS, type Bar, type Side, type Sym } from '../types';
 
 const MIN = 60_000, HOUR = 3_600_000;
@@ -150,6 +152,20 @@ export function synthJournal(o: { seed?: number; sessions?: number; end?: string
       say(at(16, 40), `day:${date}`, 'rules', { 'Wrote my plan before the open': r() < 0.85, 'Only took setups from my plan': r() < 0.7, 'Respected my stop on every trade': r() < 0.8, 'Stopped after two losses': r() < 0.75, 'No trades 11:30 to 13:30': r() < 0.8 });
     }
     skill += (r() - 0.5) * 0.004;
+  }
+  // One experiment, sealed 40 sessions before the end and still running: arms from the seed, shown each
+  // morning, and whether I followed the day written after the close (no draws from r, so trades are unchanged).
+  if (dates.length > 45) {
+    const k0 = dates.length - 41, sealDay = dates[k0 - 1], [sy, sm, sd] = sealDay.split('-').map(Number);
+    const protocol = { title: 'Wait for the close', behaviour: 'Wait for the signal bar to close before entering.', control: 'Enter as usual.', outcome: 'R' as const, rule: 'No order until the bar that triggers it has closed', unit: 'day' as const, days: 50, power: 0.42, effect: 0.75, seed: 'synth-wait-close-7' };
+    say(etTime(sy, sm - 1, sd, 16 * 60 + 45), 'exp:synthwait', 'protocol', protocol);
+    const A = arms(protocol.seed, protocol.days), ds = tradingDaysAfter(sealDay, protocol.days);
+    ds.forEach((date, k) => {
+      if (date > end) return;
+      const [y, m, d] = date.split('-').map(Number), h = parseInt(sha256(`${protocol.seed}:follow:${date}`).slice(0, 4), 16) / 65536;
+      say(etTime(y, m - 1, d, 8 * 60 + 5), `exp:synthwait:${date}`, 'assign', { key: date, arm: A[k], draw: drawOf(protocol.seed, k) });
+      if (date !== end && h < 0.9) say(etTime(y, m - 1, d, 16 * 60 + 50), `exp:synthwait:${date}`, 'comply', { key: date, followed: h < (A[k] === 'do' ? 0.72 : 0.84), note: '' });
+    });
   }
   // The testimony chain is written in time order.
   let doc: JournalDoc = { ...emptyJournal(), fills, stops, targets };

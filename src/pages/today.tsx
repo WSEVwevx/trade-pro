@@ -10,6 +10,7 @@ import { InboxList } from './inbox';
 import { dateLong, dateShort, dur, Money, N, price, R, rText, signClass, time } from '../ui/num';
 import { missedOf } from '../../shared/journal/capture';
 import { Fingerprint, SessionRibbon } from '../ui/viz';
+import { armOn, revealEntry, running } from '../../shared/lab/lab';
 
 interface Plan { bias?: string; levels?: { name: string; price: number | null }[]; scenarios?: { if: string; then: string; setup: string }[]; experiment?: string }
 
@@ -27,6 +28,9 @@ export function Today() {
   const over = (lim.maxLossDay > 0 && -net >= lim.maxLossDay) || (lim.lossesInRow > 0 && losses >= lim.lossesInRow) || (lim.maxTrades > 0 && trades.length > lim.maxTrades);
   const week = d.days.slice(-10);
   const sch = daySchedule(date), missed = missedOf(snap.notes).filter((m) => m.date === date);
+  const testify = useApp((s) => s.testify), exp = running(snap.notes, date), arm = exp ? armOn(exp, date) : null, reveal = exp ? revealEntry(exp, date, snap.notes) : null;
+  // Today's arm is written the first time it is shown, so the record proves when I learned it.
+  useEffect(() => { if (reveal) void testify([reveal]); }, [reveal?.subject]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="page today">
@@ -90,6 +94,7 @@ export function Today() {
             {plan.experiment ? <p className="trying"><span className="label">Trying</span> {plan.experiment}</p> : null}
           </div>
         ) : <p className="quiet">No plan for this day. A plan can be written until the regular open.</p>}
+        {exp && arm ? <p className="trying" data-arm={arm}><span className="label">Experiment</span> <a href={href('lab')}>{exp.p.title}</a>: {arm === 'do' ? <>do it today. {exp.p.behaviour}</> : <>as usual today. {exp.p.control}</>}</p> : null}
       </section>
 
       <section className="sec sec-open" aria-labelledby="op-h">

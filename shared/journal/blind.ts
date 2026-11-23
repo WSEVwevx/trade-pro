@@ -7,6 +7,8 @@ import { daySchedule } from './spec';
 import { liveFills, notesOf, type JournalDoc, type NewEntry, type Notes, type Testimony, type Trade } from './doc';
 import type { BarStore } from './bars';
 import type { MarketContext } from './context';
+import { armOn, experiments, running } from '../lab/lab';
+import { tradingDate } from './spec';
 
 export interface BlindView {
   id: string; symbol: Sym; contract: string; side: 1 | -1; qty: number; entryTime: number; entry: number; tradingDate: string;
@@ -43,6 +45,13 @@ export const planLock = (date: string): number => { const s = daySchedule(date);
 export function refusal(notes: Notes, e: NewEntry, now: number): string | null {
   if (e.subject.startsWith('day:') && e.field === 'plan' && now >= planLock(e.subject.slice(4)) && e.wrote === undefined) return 'The plan locked at the open. Use the session notes instead.';
   if ((e.field === 'sealed' || e.field === 'protocol') && notes[e.subject]?.[e.field] !== undefined) return 'This is sealed and cannot be changed. Withdraw it and write a new one.';
+  if (e.subject.startsWith('exp:') && e.field === 'assign' && notes[e.subject]?.assign !== undefined) return 'This day already has its arm. The seed chose it; it cannot be changed.';
+  if (e.subject.startsWith('exp:') && e.field === 'assign') {
+    const [, id, date] = e.subject.split(':'), x = experiments(notes).find((y) => y.id === id), arm = x ? armOn(x, date) : null;
+    if (!x || !arm || (e.value as { arm?: string })?.arm !== arm) return 'Only the arm the seed chose can be written, on one of the experiment’s days.';
+    if (date > tradingDate(now)) return 'A day’s arm is shown on that day, not before.';
+  }
+  if (/^exp:[a-z0-9]+$/.test(e.subject) && e.field === 'protocol' && running(notes, tradingDate(now))) return 'One experiment runs at a time. Stop the running one first.';
   if (e.subject.startsWith('grade:') && e.field === 'blind' && notes[e.subject]?.blind !== undefined) return 'A blind grade is kept as first given. Re-grade it in two weeks instead.';
   if (e.subject.startsWith('grade:') && e.field === 'again') {
     const g = notes[e.subject]?.blind;
