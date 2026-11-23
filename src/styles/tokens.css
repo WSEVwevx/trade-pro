@@ -1,0 +1,63 @@
+/*
+ * The only file with colours and sizes. Everything else uses these names (tests/tokens.test.ts checks).
+ * Themes: warm paper light, graphite dark. One accent. Green and red only for the sign of P&L, always with the sign.
+ * data-cb="1" swaps them for a blue/orange pair that colour-blind readers can tell apart.
+ */
+:root {
+  /* 4px grid */
+  --s0: 2px; --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px; --s10: 40px; --s12: 48px; --s16: 64px; --s20: 80px;
+  --hair: 1px; --rule: 2px; --radius: 2px; --focus: 2px;
+  --measure: 68ch; --rail: 208px; --side: 360px; --page: 1240px; --bar: 48px; --row: 32px; --glyph: 24px; --tap: 44px;
+  --icon: 16px; --ribbon: 56px; --strip: 12px; --chart-h: 260px; --fog-h: 200px; --chart-sm: 160px; --dot: 6px;
+
+  /* type: one text face, one tabular numeric face */
+  --font-text: 'Newsreader Variable', Georgia, serif;
+  --font-num: 'IBM Plex Mono', ui-monospace, monospace;
+  --font-label: var(--font-text);
+  --fs-xs: 11px; --fs-s: 12px; --fs-table: 13px; --fs-base: 15px; --fs-m: 17px; --fs-l: 21px; --fs-xl: 28px; --fs-xxl: 40px; --fs-hero: 56px;
+  --lh: 1.5; --lh-tight: 1.15;
+  --fw-text: 400; --fw-strong: 600; --fw-head: 500;
+  --label-case: none; --label-track: 0; --label-size: var(--fs-s);
+  --head-family: var(--font-text);
+
+  /* motion */
+  --t-fast: 120ms; --t: 160ms; --t-slow: 200ms; --ease: cubic-bezier(.2, .6, .2, 1);
+
+  /* light: warm paper */
+  --bg: #f4f0e6; --bg-2: #ece6d8; --surface: #faf7f0; --ink: #1d1a15; --ink-2: #4f483d; --ink-3: #625a4e; --ink-4: #a29a8b;
+  --line: #d9d1c0; --line-2: #c4baa6; --shade: #e6dfcf;
+  --accent: #2c4f7c; --accent-ink: #f8f5ee; --accent-wash: #dfe5ec;
+  --pos: #2e6b3a; --neg: #a3362c; --pos-wash: #dce8d6; --neg-wash: #f1dbd5; --flat: #6e665a;
+  --warn: #8a5a00; --fog: #8c836f;
+  /* evidence levels, sources, uncertainty */
+  --lvl-exploratory: #625a4e; --lvl-preregistered: #2c4f7c; --lvl-replicated: #1d1a15;
+  --src-real: #1d1a15; --src-paper: #8a5a00; --src-synthetic: #6b4c8a;
+  --unc: #2c4f7c; --unc-wash: #d3dbe5; --zero: #1d1a15;
+  --scrim: #1d1a1566;
+  color-scheme: light;
+}
+
+/* graphite dark */
+:root[data-theme='dark'] {
+  --bg: #161616; --bg-2: #1d1d1c; --surface: #1f1f1e; --ink: #e9e5dc; --ink-2: #bdb7ab; --ink-3: #a09a8e; --ink-4: #5e5a53;
+  --line: #2e2d2b; --line-2: #403e3a; --shade: #262624;
+  --accent: #8fb3e3; --accent-ink: #111214; --accent-wash: #243042;
+  --pos: #7cc48a; --neg: #ef8a7c; --pos-wash: #1f3324; --neg-wash: #3c2320; --flat: #8f897e;
+  --warn: #e0b25c; --fog: #77715f;
+  --lvl-exploratory: #8f897e; --lvl-preregistered: #8fb3e3; --lvl-replicated: #e9e5dc;
+  --src-real: #e9e5dc; --src-paper: #e0b25c; --src-synthetic: #b69bd6;
+  --unc: #8fb3e3; --unc-wash: #26323f; --zero: #e9e5dc;
+  --scrim: #000000aa;
+  color-scheme: dark;
+}
+
+/* colour-blind safe: blue for gains, orange for losses, in both themes */
+:root[data-cb='1'] { --pos: #1f5fa8; --neg: #b35900; --pos-wash: #d6e2f0; --neg-wash: #f3e0cc; }
+:root[data-theme='dark'][data-cb='1'] { --pos: #7fb2ec; --neg: #f0a35c; --pos-wash: #1d2d40; --neg-wash: #3d2a17; }
+
+/* density, remembered per view */
+[data-density='focus'] { --row: 40px; --fs-table: 14px; --gap: var(--s8); }
+[data-density='standard'] { --gap: var(--s6); }
+[data-density='dense'] { --row: 26px; --fs-table: 12px; --gap: var(--s4); }
+
+@media (max-width: 720px) { :root { --fs-hero: 40px; --fs-xxl: 30px; --fs-xl: 22px; } }

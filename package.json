@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Trade Pro — NQ / ES futures trading workstation",
+  "description": "Trade Pro — a private trading journal for NQ and ES futures",
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "server": "tsx watch --clear-screen=false server/index.ts",
@@ -26,6 +26,8 @@
     "e2e": "playwright test -c e2e/playwright.config.ts e2e/full.spec.ts"
   },
   "dependencies": {
+    "@fontsource-variable/newsreader": "^5.3.0",
+    "@fontsource/ibm-plex-mono": "^5.3.0",
     "@simplewebauthn/browser": "^14.0.0",
     "@simplewebauthn/server": "^14.1.0",
     "age-encryption": "^0.3.1",
@@ -38,6 +40,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.0",
     "@playwright/test": "^1.65.1",
     "@types/node": "^26.6.6",
     "@types/qrcode": "^1.5.6",

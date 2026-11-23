@@ -60,7 +60,7 @@ describe('no orders', () => {
   });
   it('the built bundle contains none of it and calls no other site', async () => {
     const out = tmp('tp-dist-');
-    await build({ root: ROOT, logLevel: 'silent', build: { outDir: out, emptyOutDir: true } });
+    await build({ root: ROOT, mode: 'production', logLevel: 'silent', define: { 'process.env.NODE_ENV': '"production"' }, build: { outDir: out, emptyOutDir: true } });
     const js = readdirSync(path.join(out, 'assets')).filter((f) => /\.(js|css)$/.test(f)).map((f) => [f, readFileSync(path.join(out, 'assets', f), 'utf8')] as const);
     clean(out);
     expect(js.length).toBeGreaterThan(0);
