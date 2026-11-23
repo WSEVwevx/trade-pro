@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { note, PROVENANCE_LABEL, solidR, stopLateness, type Testimony, type Trade } from '../../shared/journal/doc';
 import { SESSION_LABEL } from '../../shared/journal/spec';
 import type { Bar } from '../../shared/types';
+import { fillsAgree } from '../../shared/journal/bars';
 import type { TradeDetail } from '../data/source';
 import { go, href } from '../router';
 import { useApp } from '../state';
@@ -41,7 +42,7 @@ export function TradePage({ id }: { id: string }) {
 
       <section className="sec sec-chart" aria-labelledby="ch-h">
         <h2 id="ch-h" className="label">What the market did{det?.source?.proxy ? ` (${det.source.sym} bars, proxy)` : ''}</h2>
-        {det ? det.bars.length ? <PriceChart t={t} bars={det.bars} /> : <p className="quiet">No minute bars for this day. Import bars to see the trade against the market.</p> : <Skeleton lines={4} />}
+        {det ? !det.bars.length ? <p className="quiet">No minute bars for this day. Import bars to see the trade against the market.</p> : !fillsAgree(t, det.bars) ? <p className="warn-t">The bars for this day do not contain these fills: they look like another contract month, time zone or market. Nothing on this page is measured from them. Re-export the bars for {t.contract} in the right time zone.</p> : <PriceChart t={t} bars={det.bars} /> : <Skeleton lines={4} />}
         <p className="fp-text muted">{fingerprintText(t)}{t.exc && unit ? ` · went ${rText(-t.exc.maePoints / unit, 1)} against, ${rText(t.exc.mfePoints / unit, 1)} for` : ''}</p>
       </section>
 
@@ -79,8 +80,9 @@ function Words({ t, history }: { t: Trade; history: Testimony[] | null }) {
   if (!history) return <Skeleton lines={3} />;
   if (!history.length) return <p className="quiet">Nothing written about this trade.</p>;
   const rel = (at: number) => at < t.entryTime ? `${dur(t.entryTime - at)} before entry` : at <= t.exitTime ? 'during the trade' : `${dur(at - t.exitTime)} after exit`;
-  const show = (e: Testimony) => { const v = e.value as unknown; if (e.subject.startsWith('grade:')) { const g = v as { grade: number; ms: number }; return `Blind grade ${g.grade}/5, from bars before the entry only (${Math.round(g.ms / 1000)} s)`; } return Array.isArray(v) ? v.join(', ') : typeof v === 'object' && v ? JSON.stringify(v) : String(v); };
-  const fields: Record<string, string> = { setup: 'Setup', reason: 'Reason', confidence: 'Confidence', emotion: 'Feeling', mistake: 'Mistake', notes: 'Notes', lesson: 'Lesson', reviewed: 'Reviewed', stop: 'Stop', target: 'Target', blind: 'Blind grade' };
+  const show = (e: Testimony) => { const v = e.value as unknown; if (e.field === 'ticket' && v && typeof v === 'object') { const k = v as { symbol: string; side: number; setup?: string; reason?: string; stop?: number | null; target?: number | null; confidence?: number }; return [`${k.symbol} ${k.side > 0 ? 'long' : 'short'}`, k.setup, k.stop != null ? `stop ${price(k.stop)}` : '', k.target != null ? `target ${price(k.target)}` : '', k.confidence != null ? `${k.confidence}% sure` : '', k.reason ? `“${k.reason}”` : ''].filter(Boolean).join(' · '); }
+      if (e.subject.startsWith('grade:')) { const g = v as { grade: number; ms: number }; return `Blind grade ${g.grade}/5, from bars before the entry only (${Math.round(g.ms / 1000)} s)`; } return Array.isArray(v) ? v.join(', ') : typeof v === 'object' && v ? JSON.stringify(v) : String(v); };
+  const fields: Record<string, string> = { setup: 'Setup', reason: 'Reason', confidence: 'Confidence', emotion: 'Feeling', mistake: 'Mistake', notes: 'Notes', lesson: 'Lesson', reviewed: 'Reviewed', stop: 'Stop', target: 'Target', blind: 'Blind grade', ticket: 'Intent ticket', withdrawn: 'Ticket withdrawn' };
   const seen = new Map<string, number>();
   return (
     <ol className="words">

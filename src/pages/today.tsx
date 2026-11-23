@@ -6,6 +6,7 @@ import { INSTRUMENTS, type Bar } from '../../shared/types';
 import { href } from '../router';
 import { useApp } from '../state';
 import { Head } from '../ui/chrome';
+import { InboxList } from './inbox';
 import { dateLong, dateShort, Money, N, R, rText, signClass, time } from '../ui/num';
 import { Fingerprint, SessionRibbon } from '../ui/viz';
 
@@ -45,6 +46,15 @@ export function Today() {
           <div className="fig"><dt>Reviewed</dt><dd><span className="num">{reviewed}/{trades.length}</span></dd></div>
         </dl>
       </section>
+
+      {/* Silence when past a limit: nothing here needs doing now. */}
+      {!over && d.inbox.length ? (
+        <section className="sec sec-inbox" aria-labelledby="ib-h">
+          <h2 id="ib-h" className="label">Needs you</h2>
+          <InboxList items={d.inbox.slice(0, 3)} />
+          {d.inbox.length > 3 ? <p><a href={href('inbox')}>All {d.inbox.length} in the inbox</a></p> : null}
+        </section>
+      ) : null}
 
       <section className="sec sec-ribbon" aria-labelledby="rb-h">
         <h2 id="rb-h" className="label">The session</h2>

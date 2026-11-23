@@ -2,6 +2,7 @@
  * Journal store: journal.json (fills + testimony), bars.json and media.json (evidence), and derived.json (a cache that
  * can be deleted at any time). Nothing here can create a trade except recording one that happened.
  */
+import { journalNotes } from '../shared/journal/intent';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -12,9 +13,10 @@ import { rollInfo } from '../shared/journal/spec';
 import { asKnown, buildTrades, canonical, emptyJournal, fillKey, liveFills, notesOf, primaryChecksum, settingsOf, testify, useHash, verifyChain, type Evidence, type JournalDoc, type NewEntry, type Notes, type Trade } from '../shared/journal/doc';
 import { loadJournal, migrateV1, readV2, type DocV2 } from '../shared/journal/migrate';
 import { BarStore, addBars, emptyBars, evidenceFrom, loadBars, parseBars, type BarsDoc } from '../shared/journal/bars';
-import { planLock } from '../shared/journal/blind';
+import { refusal } from '../shared/journal/blind';
 import { countsOf, makeBackup, mergeJournals, readBackup, type Backup } from '../shared/journal/backup';
-import { parseImport, planImport, type ImportOptions, type ImportPlan } from '../shared/journal/importer';
+import type { ImportOptions } from '../shared/journal/importer';
+import { barsStep, importStep, undoStep, type ImportSummary } from '../shared/journal/apply';
 
 const sha = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
 useHash(sha);
@@ -135,12 +137,7 @@ export class JournalStore {
   private touch() { this.cache = null; this.rev++; this.env.changed(); }
 
   /** Rules that depend on what is already written. Returns the reason an entry is refused, or null. */
-  refuses(e: NewEntry, now: number): string | null {
-    const has = (f: string) => this.trades().notes[e.subject]?.[f] !== undefined;
-    if (e.subject.startsWith('day:') && e.field === 'plan' && now >= planLock(e.subject.slice(4)) && e.wrote === undefined) return 'The plan locked at the open. Use the session notes instead.';
-    if ((e.field === 'sealed' || e.field === 'protocol') && has(e.field)) return 'This is sealed and cannot be changed. Withdraw it and write a new one.';
-    return null;
-  }
+  refuses(e: NewEntry, now: number): string | null { return refusal(this.trades().notes, e, now); }
   /** Every comparison ever made, in the order first made. */
   compared(): string[] { return [...this.ledger()]; }
   private ledger(): Set<string> { const s = new Set<string>(); for (const e of this.doc.testimony) if (e.subject === 'ledger' && e.field === 'compared') for (const k of e.value as string[]) s.add(k); return s; }
@@ -184,47 +181,33 @@ export class JournalStore {
     return { ok: true };
   }
 
-  async importCsv(text: string, opts: ImportOptions & { keepLikelyRecorded?: boolean; file?: string }, commit: boolean, now = Date.now()): Promise<{ plan: Omit<ImportPlan, 'fills' | 'add'> & { newFills: number; newTrades: number; net: number; sample: { contract: string; side: number; qty: number; price: number; t: number }[] }; batchId?: string; tradeIds?: string[] }> {
-    const parsed = parseImport(text, opts);
-    const live = liveFills(this.doc), plan = planImport(parsed, live, { keepLikelyRecorded: opts.keepLikelyRecorded });
-    const before = new Set(this.trades().trades.map((t) => t.id)), fees = settingsOf(this.trades().notes).fees;
-    // Fills imported before and since undone come back as the same fills.
-    const known = new Set(this.doc.fills.map(fillKey));
-    const fresh = plan.add.filter((f) => !known.has(fillKey(f))).map((f) => ({ ...f, rec: now })), back = plan.add.filter((f) => known.has(fillKey(f)));
-    const g = groupFills([...live, ...plan.add], fees), after = g.trades.filter((t) => !before.has(t.id));
-    const touched = new Set(plan.add.map((f) => f.account + '|' + f.contract)), dangling = g.open.filter((o) => touched.has(o.account + '|' + o.contract));
-    if (dangling.length) plan.warnings.push(`After this import ${dangling.map((o) => `${o.account} ${o.contract} is ${o.qty > 0 ? 'long' : 'short'} ${Math.abs(o.qty)}`).join('; ')} with no closing fill. If the file starts or ends mid-position, export a wider date range.`);
-    const { fills: _f, add, ...rest } = plan;
-    const summary = { ...rest, newFills: add.length, newTrades: after.length, net: Math.round(after.reduce((a, t) => a + t.net, 0) * 100) / 100, sample: add.slice(0, 8).map((f) => ({ contract: f.contract, side: f.side, qty: f.qty, price: f.price, t: f.t })) };
-    if (!commit || !add.length || this.readOnly) return { plan: summary };
+  async importCsv(text: string, opts: ImportOptions & { keepLikelyRecorded?: boolean; file?: string }, commit: boolean, now = Date.now()): Promise<{ plan: ImportSummary; batchId?: string; tradeIds?: string[] }> {
+    const step = importStep(this.doc, text, opts, now);
+    if (!commit || !step.next || this.readOnly) return { plan: step.plan };
     await this.snapshot('before-import', now);
-    const batchId = `I${now.toString(36)}`;
-    this.doc = { ...this.doc, fills: [...this.doc.fills, ...fresh], voids: [...this.doc.voids, ...back.map((f) => ({ key: fillKey(f), at: now, reason: 'imported again', back: true as const }))], imports: [...this.doc.imports, { id: batchId, at: now, file: (opts.file ?? 'import.csv').slice(0, 120), preset: plan.preset?.id ?? 'custom', fills: add.map(fillKey), trades: after.length }] };
+    this.doc = step.next;
     await this.saveNow(); this.touch();
-    return { plan: summary, batchId, tradeIds: after.map((t) => t.id) };
+    return { plan: step.plan, batchId: step.batchId, tradeIds: step.tradeIds };
   }
   async undoImport(batchId: string, now = Date.now()): Promise<{ ok: boolean; reason?: string; removed?: number }> {
-    const b = this.doc.imports.find((x) => x.id === batchId);
-    if (!b) return { ok: false, reason: 'Import not found' };
-    if (this.readOnly) return { ok: false, reason: this.problem! };
-    const live = new Set(liveFills(this.doc).map(fillKey)), keys = b.fills.filter((k) => live.has(k));
-    this.doc = { ...this.doc, voids: [...this.doc.voids, ...keys.map((key) => ({ key, at: now, reason: `undid import ${b.file}`.slice(0, 200) }))] };
+    if (this.readOnly && this.doc.imports.some((x) => x.id === batchId)) return { ok: false, reason: this.problem! };
+    const r = undoStep(this.doc, batchId, now);
+    if (!r.ok) return r;
+    this.doc = r.next;
     await this.saveNow(); this.touch();
-    return { ok: true, removed: keys.length };
+    return { ok: true, removed: r.removed };
   }
 
   async importBars(text: string, o: { tz: string; symbol?: Sym; file: string }, commit: boolean, now = Date.now()) {
-    const p = parseBars(text, o);
-    const traded = new Set(this.trades().trades.filter((t) => p.symbol && t.symbol.replace('M', '') === p.symbol.replace('M', '')).map((t) => t.tradingDate));
-    const r = p.symbol ? addBars(this.bars, { symbol: p.symbol, bars: p.bars, id: `B${now.toString(36)}`, at: now, file: o.file.slice(0, 120) }, traded) : null;
-    const res = { symbol: p.symbol, rows: p.rows, bars: p.bars.length, errors: p.errors, warnings: p.warnings, kept: r?.kept ?? 0, days: r?.days ?? 0, ignored: r?.ignored ?? 0, conflicts: r?.conflicts ?? [] };
-    if (commit && r && r.days && !this.readOnly) {
-      this.bars = r.doc; this.store = new BarStore(this.bars); this.derived.clear();
+    const { next, ...res } = barsStep(this.doc, this.bars, text, o, now);
+    if (commit && next && !this.readOnly) {
+      this.bars = next; this.store = new BarStore(this.bars); this.derived.clear();
       await this.write('bars.json', JSON.stringify(this.bars));
       this.touch();
     }
     return { ok: true, ...res };
   }
+
 
   addMedia(mime: string, name: string, data: string, now = Date.now()): { ok: boolean; id?: string; reason?: string } {
     if (this.readOnly) return { ok: false, reason: this.problem! };
@@ -340,7 +323,7 @@ export class JournalStore {
   }
   trades(): NonNullable<JournalStore['cache']> {
     if (!this.cache) {
-      const notes = notesOf(this.doc.testimony);
+      const notes = journalNotes(this.doc);
       this.queue = []; this.used.clear();
       this.cache = { ...buildTrades(this.doc, this.evidence, notes), notes };
       if (this.queue.length) setImmediate(() => void this.work());
@@ -352,7 +335,7 @@ export class JournalStore {
 
   view(at: number | null = null): JournalView {
     const past = at !== null ? asKnown(this.doc, at) : null;
-    const c = past ? { ...buildTrades(past), notes: notesOf(past.testimony) } : this.trades();
+    const pn = past ? journalNotes(past) : null, c = past && pn ? { ...buildTrades(past, undefined, pn), notes: pn } : this.trades();
     const live = new Set(liveFills(this.doc).map(fillKey));
     return {
       rev: `${this.rev}`, at: Date.now(), trades: c.trades, notes: c.notes, open: c.open,

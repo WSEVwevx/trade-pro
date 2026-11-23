@@ -5,6 +5,8 @@ import { useApp, type Density } from '../state';
 import { token } from '../data/source';
 import { dateShort, money, rText } from './num';
 import { solidR } from '../../shared/journal/doc';
+import { SYMBOLS, type Sym } from '../../shared/types';
+import { PriceInput } from './price';
 
 export function Mark() {
   return <svg className="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17 L9 11 L13 14 L21 6" /><line x1="3" x2="21" y1="21" y2="21" /></svg>;
@@ -32,7 +34,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {snap?.problem ? <span className="src-tag warn">Read-only</span> : null}
           <SaveState />
           <button className="btn ghost k" onClick={() => useApp.getState().open('palette', true)} aria-keyshortcuts="Control+K">Search<kbd>Ctrl K</kbd></button>
-          <button className="btn primary" onClick={() => useApp.getState().open('capture', true)} aria-keyshortcuts="N">Capture</button>
+          <button className="btn primary" onClick={() => useApp.setState({ capture: true, captureKind: 'note' })} aria-keyshortcuts="N">Capture</button>
           <a className="btn ghost" href={href('settings')} aria-label="Settings" aria-current={route.section === 'settings' ? 'page' : undefined}>Settings</a>
         </div>
       </header>
@@ -86,7 +88,13 @@ export function Palette() {
   const cmds = useMemo<Cmd[]>(() => {
     const st = useApp.getState(), base: Cmd[] = [
       ...SECTIONS.map((s) => ({ label: `Go to ${s.label}`, hint: s.question, run: () => go(s.key) })),
-      { label: 'Capture a note', hint: 'N', run: () => st.open('capture', true) },
+      { label: 'Capture a note', hint: 'N', run: () => useApp.setState({ capture: true, captureKind: 'note' }) },
+      { label: 'Intent ticket', hint: 'I', run: () => useApp.setState({ capture: true, captureKind: 'intent' }) },
+      { label: 'Write the plan', run: () => go('capture', { tab: 'plan' }) },
+      { label: 'Import fills', run: () => go('capture', { tab: 'import' }) },
+      { label: 'Import minute bars', run: () => go('capture', { tab: 'bars' }) },
+      { label: 'Check a statement', run: () => go('capture', { tab: 'statement' }) },
+      { label: 'Inbox', hint: 'what is missing', run: () => go('inbox') },
       { label: `Theme: ${st.theme === 'dark' ? 'light' : 'dark'}`, run: () => st.set('theme', st.theme === 'dark' ? 'light' : 'dark') },
       { label: `Privacy: ${st.privacy ? 'show' : 'hide'} money`, hint: 'P', run: () => st.set('privacy', !st.privacy) },
       { label: `Colour-blind safe colours ${st.cb ? 'off' : 'on'}`, run: () => st.set('cb', !st.cb) },
@@ -125,7 +133,7 @@ export function Palette() {
 
 // ── ? ───────────────────────────────────────────────────────────────────
 export const SHORTCUTS: [string, string][] = [
-  ['Ctrl K', 'Search and commands'], ['N', 'Capture a note'], ['?', 'This sheet'], ['P', 'Hide or show money'],
+  ['Ctrl K', 'Search and commands'], ['N', 'Capture a note'], ['I', 'Intent ticket, before a trade'], ['?', 'This sheet'], ['P', 'Hide or show money'],
   ['G then T / R / V / L / E', 'Today, Trades, Review, Lab, Letters'], ['J K or arrows', 'Move in a table'], ['Enter', 'Open the row'], ['C', 'Copy the row'],
   ['[ and ]', 'Previous and next trade'], ['Esc', 'Close'],
 ];
@@ -145,14 +153,35 @@ export function Help() {
 }
 
 // ── Capture ─────────────────────────────────────────────────────────────
-/** One capture button: a note about today, or about the last trade. Saved as testimony with the time it was written. */
+/**
+ * One capture button. A note (about today or the last trade), or an intent ticket: what I am about to do, written
+ * before the fill exists. When the fills are imported the ticket joins its trade and counts as said before the entry.
+ */
 export function Capture() {
-  const open = useApp((s) => s.capture), snap = useApp((s) => s.snap), source = useApp((s) => s.source);
-  const [text, setText] = useState(''), [about, setAbout] = useState<'day' | 'trade'>('day');
-  const last = snap?.trades.at(-1) ?? null;
-  useEffect(() => { if (open) setText(''); }, [open]);
+  const open = useApp((s) => s.capture), kind = useApp((s) => s.captureKind), snap = useApp((s) => s.snap), source = useApp((s) => s.source);
   if (!open || !snap) return null;
   const close = () => useApp.getState().open('capture', false);
+  const setKind = (k: 'note' | 'intent') => useApp.setState({ captureKind: k });
+  return (
+    <div className="scrim" onMouseDown={close}>
+      <div className="dialog capture" role="dialog" aria-modal="true" aria-labelledby="cap-h" onMouseDown={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === 'Escape') close(); }}>
+        <div className="cap-top">
+          <h2 id="cap-h">Capture</h2>
+          <div className="seg" role="radiogroup" aria-label="What">
+            <button type="button" role="radio" aria-checked={kind === 'note'} className="seg-b" onClick={() => setKind('note')}>Note</button>
+            <button type="button" role="radio" aria-checked={kind === 'intent'} className="seg-b" onClick={() => setKind('intent')}>Intent ticket</button>
+          </div>
+        </div>
+        {kind === 'note' ? <NoteForm close={close} /> : <IntentForm close={close} />}
+        <p className="cap-more muted">{source.kind === 'demo' ? 'Synthetic journal: kept in this tab only. ' : ''}Also: <a href={href('capture', { tab: 'plan' })} onClick={close}>write the plan</a> · <a href={href('capture', { tab: 'import' })} onClick={close}>import fills</a> · <a href={href('capture', { tab: 'statement' })} onClick={close}>check a statement</a></p>
+      </div>
+    </div>
+  );
+}
+function NoteForm({ close }: { close: () => void }) {
+  const snap = useApp((s) => s.snap)!;
+  const [text, setText] = useState(''), [about, setAbout] = useState<'day' | 'trade'>('day');
+  const last = snap.trades.at(-1) ?? null;
   const subject = about === 'trade' && last ? last.id : `day:${snap.today}`, field = about === 'trade' && last ? 'notes' : 'sessionNotes';
   const save = async () => {
     if (!text.trim()) return;
@@ -161,21 +190,45 @@ export function Capture() {
     await useApp.getState().testify([{ subject, field, value }], { text: 'Note saved.', back: [{ subject, field, value: prev ?? '' }] });
   };
   return (
-    <div className="scrim" onMouseDown={close}>
-      <div className="dialog capture" role="dialog" aria-modal="true" aria-labelledby="cap-h" onMouseDown={(e) => e.stopPropagation()}>
-        <h2 id="cap-h">Capture</h2>
-        <div className="seg" role="radiogroup" aria-label="About">
-          <button role="radio" aria-checked={about === 'day'} className="seg-b" onClick={() => setAbout('day')}>Today</button>
-          <button role="radio" aria-checked={about === 'trade'} className="seg-b" disabled={!last} onClick={() => setAbout('trade')}>Last trade{last ? ` · ${last.symbol} ${dateShort(last.tradingDate)}` : ''}</button>
-        </div>
-        <textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} rows={5} aria-label="Note" placeholder="What happened, in your words. It is kept with the time you wrote it."
-          onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void save(); if (e.key === 'Escape') close(); }} />
-        <div className="row-end">
-          {source.kind === 'demo' ? <span className="muted">Synthetic journal: kept in this tab only.</span> : <span className="muted">Ctrl Enter saves.</span>}
-          <button className="btn" onClick={close}>Cancel</button><button className="btn primary" onClick={() => void save()} disabled={!text.trim()}>Save note</button>
-        </div>
+    <>
+      <div className="seg" role="radiogroup" aria-label="About">
+        <button type="button" role="radio" aria-checked={about === 'day'} className="seg-b" onClick={() => setAbout('day')}>Today</button>
+        <button type="button" role="radio" aria-checked={about === 'trade'} className="seg-b" disabled={!last} onClick={() => setAbout('trade')}>Last trade{last ? ` · ${last.symbol} ${dateShort(last.tradingDate)}` : ''}</button>
       </div>
-    </div>
+      <textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} rows={5} aria-label="Note" placeholder="What happened, in your words. It is kept with the time you wrote it."
+        onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void save(); }} />
+      <div className="row-end"><span className="muted">Ctrl Enter saves.</span><button type="button" className="btn" onClick={close}>Cancel</button><button type="button" className="btn primary" onClick={() => void save()} disabled={!text.trim()}>Save note</button></div>
+    </>
+  );
+}
+function IntentForm({ close }: { close: () => void }) {
+  const d = useApp((s) => s.d);
+  const [sym, setSym] = useState<Sym>('NQ'), [side, setSide] = useState<1 | -1>(1), [setup, setSetup] = useState(''), [reason, setReason] = useState('');
+  const [stop, setStop] = useState<number | null>(null), [target, setTarget] = useState<number | null>(null), [conf, setConf] = useState(60);
+  const wrongSide = stop !== null && target !== null && (side > 0 ? stop >= target : stop <= target);
+  const save = async () => {
+    const id = `intent:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    close();
+    await useApp.getState().testify([{ subject: id, field: 'ticket', value: { symbol: sym, side, setup: setup.trim(), reason: reason.trim(), stop, target, confidence: conf } }],
+      { text: 'Intent ticket saved. It joins its trade when the fills arrive.', back: [{ subject: id, field: 'withdrawn', value: 'undone' }] });
+  };
+  return (
+    <form className="intent" onSubmit={(e) => { e.preventDefault(); if (!wrongSide) void save(); }}>
+      <div className="row-start">
+        <div className="seg" role="radiogroup" aria-label="Contract">{SYMBOLS.map((s) => <button type="button" key={s} role="radio" aria-checked={sym === s} className="seg-b" onClick={() => setSym(s)}>{s}</button>)}</div>
+        <div className="seg" role="radiogroup" aria-label="Side"><button type="button" role="radio" aria-checked={side === 1} className="seg-b" onClick={() => setSide(1)}>Long</button><button type="button" role="radio" aria-checked={side === -1} className="seg-b" onClick={() => setSide(-1)}>Short</button></div>
+      </div>
+      <label className="fld">Setup<input autoFocus list="cap-setups" value={setup} onChange={(e) => setSetup(e.target.value)} /></label>
+      <datalist id="cap-setups">{(d?.setups ?? []).map((s) => <option key={s} value={s} />)}</datalist>
+      <label className="fld">Why this trade, now<textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} /></label>
+      <div className="row-start intent-n">
+        <label className="fld">Stop<PriceInput label="Stop" value={stop} onChange={setStop} /></label>
+        <label className="fld">Target<PriceInput label="Target" value={target} onChange={setTarget} /></label>
+        <label className="fld"><span>Confidence <span className="num">{conf}%</span></span><input type="range" min={0} max={100} step={5} value={conf} onChange={(e) => setConf(Number(e.target.value))} /></label>
+      </div>
+      {wrongSide ? <p className="warn-t" role="alert">For a {side > 0 ? 'long' : 'short'} the stop is {side > 0 ? 'below' : 'above'} the target.</p> : null}
+      <div className="row-end"><span className="muted">It joins an {sym} {side > 0 ? 'long' : 'short'} entered in the next 30 minutes.</span><button type="button" className="btn" onClick={close}>Cancel</button><button className="btn primary" disabled={wrongSide}>Save ticket</button></div>
+    </form>
   );
 }
 
@@ -189,7 +242,8 @@ export function useKeys() {
       if (e.key === 'Escape') { st.open('palette', false); st.open('help', false); st.open('capture', false); return; }
       if (el.closest('input, textarea, select, [contenteditable="true"]') || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === '?') { e.preventDefault(); st.open('help'); }
-      else if (e.key === 'n') { e.preventDefault(); st.open('capture', true); }
+      else if (e.key === 'n') { e.preventDefault(); useApp.setState({ capture: true, captureKind: 'note' }); }
+      else if (e.key === 'i') { e.preventDefault(); useApp.setState({ capture: true, captureKind: 'intent' }); }
       else if (e.key === 'p') st.set('privacy', !st.privacy);
       else if (e.key === 'g') g = Date.now();
       else if (Date.now() - g < 1200) {

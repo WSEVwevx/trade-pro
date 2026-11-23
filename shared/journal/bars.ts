@@ -187,13 +187,26 @@ export function evidenceFrom(store: BarStore): EvidenceFn {
     const own = store.has(t.symbol, t.tradingDate) ? store.day(t.symbol, t.tradingDate) : null;
     if (!ctx && !own) return null;
     let exc: Evidence['exc'] = null, held: Held | null = null, path: number[] | null = null;
-    if (own && coverage(own, t.entryTime, t.exitTime) >= 0.95) {
+    if (own && coverage(own, t.entryTime, t.exitTime) >= 0.95 && fillsAgree(t, own)) {
       exc = excursion(t, [], own, { stop, target });
       path = pathOf(t, own);
       if (stop !== null && target !== null) held = heldBracket(t, stop, target, own, daySchedule(t.tradingDate).close);
     }
     return { exc, held, cx: ctx ? marketFacets(ctx, t) : null, path };
   };
+}
+/**
+ * The fills must sit inside the bars around them (five minutes either side, for scaled entries, and two ticks of
+ * slack). If they do not, the bars belong to another contract month, time zone or market, and nothing measured from
+ * them can be trusted. Minutes with no bars prove nothing either way.
+ */
+export function fillsAgree(t: Pick<TradeCore, 'entryTime' | 'exitTime' | 'entryAvg' | 'exitAvg'>, bars: Bar[], slack = 0.5): boolean {
+  for (const [at, px] of [[t.entryTime, t.entryAvg], [t.exitTime, t.exitAvg]] as const) {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = lowerBound(bars, at - 5 * MIN); i < bars.length && bars[i].t <= at + 5 * MIN; i++) { lo = Math.min(lo, bars[i].l); hi = Math.max(hi, bars[i].h); }
+    if (lo <= hi && (px < lo - slack || px > hi + slack)) return false;
+  }
+  return true;
 }
 /** Favourable points at 12 even steps, from closes of completed bars; ends at the exit. */
 export function pathOf(t: TradeCore, bars: Bar[], steps = 12): number[] {

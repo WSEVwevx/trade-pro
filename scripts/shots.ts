@@ -14,7 +14,7 @@ const SIZES = [{ k: 'desk', w: 1440, h: 900 }, { k: 'wide', w: 1920, h: 1080 }, 
 const THEMES = ['light', 'dark'] as const;
 const s = synthJournal(), { trades } = buildTrades(s.doc, evidenceFrom(new BarStore(s.bars)));
 const trade = [...trades].reverse().find((t) => t.path && t.held) ?? trades.at(-1)!;
-const PAGES: Record<string, string> = { today: 'today', review: 'review', trade: `trade/${encodeURIComponent(trade.id)}`, trades: 'trades' };
+const PAGES: Record<string, string> = { today: 'today', review: 'review', trade: `trade/${encodeURIComponent(trade.id)}`, trades: 'trades', inbox: 'inbox', plan: 'capture?tab=plan', import: 'capture?tab=import', bars: 'capture?tab=bars', statement: 'capture?tab=statement' };
 
 mkdirSync(out, { recursive: true });
 const browser = await chromium.launch();
@@ -23,7 +23,7 @@ for (const dir of dirsArg.split(',')) for (const theme of THEMES) for (const siz
   const ctx = await browser.newContext({ viewport: { width: size.w, height: size.h }, colorScheme: theme, reducedMotion: 'reduce', deviceScaleFactor: 1 });
   const page = await ctx.newPage();
   for (const p of pagesArg.split(',')) {
-    await page.goto(`${base}/#/${PAGES[p]}?demo&theme=${theme}`);
+    await page.goto(`${base}/#/${PAGES[p]}${PAGES[p].includes('?') ? '&' : '?'}demo&theme=${theme}`);
     await page.waitForSelector('.phead h1', { timeout: 20_000 });
     await page.waitForTimeout(400);
     const file = path.join(out, `${dir}-${p}-${size.k}-${theme}.png`);

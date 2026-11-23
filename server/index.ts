@@ -318,6 +318,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   if (url === '/api/status' && req.method === 'GET') return json(res, 200, await ops.status());
   if (url === '/api/admin' && req.method === 'GET') { if (!auth.valid(bearer(req))) return json(res, 401, { ok: false, reason: 'Sign in first' }); return json(res, 200, await ops.admin()); }
   if (url === '/api/health') return json(res, 200, (EXPOSURE.isPublic || auth.required) && !auth.valid(bearer(req)) ? { ok: true } : { ok: true, clients: clients.size, readOnly: journal.readOnly });
+  if (url.startsWith('/api/') || (req.method !== 'GET' && req.method !== 'HEAD')) return json(res, 404, { ok: false, reason: 'Not found' });
   return serveStatic(url, res);
 }
 // ── Sign-in, sessions, two-factor, passkeys, audit log ─────────────────────

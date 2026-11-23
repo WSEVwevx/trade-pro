@@ -36,10 +36,12 @@ const TRADE: Record<string, Check> = {
   audio: list(sha, 8), transcript: text(8000), reviewed: bool, grade: opt(int(1, 5)), strategy: text(60), screenshots: list(text(1_500_000), 4),
 };
 const PLAN = shape({ bias: one('long', 'short', 'neutral', ''), levels: list(shape({ name: text(60), price: opt(price) }), 30), scenarios: list(shape({ if: text(300), then: text(300), setup: text(60) }), 20), maxRisk: opt(num(0, 1e7)), experiment: text(300), notes: text(4000) });
+/** A broker's daily statement for one account. Subject stmt:DATE:ACCOUNT (older journals kept one per day: day:DATE). */
+const STATEMENT = shape({ account: text(60), net: num(-1e7, 1e7), fees: opt(num(0, 1e6)), contracts: opt(int(0, 1e6)), file: text(120) });
 const DAYF: Record<string, Check> = {
   plan: PLAN, sessionNotes: text(8000), review: text(8000), rules: map(bool, 30), sleep: opt(int(1, 5)), stress: opt(int(1, 5)), focus: opt(int(1, 5)),
   noTrade: text(300), debrief: shape({ well: text(1000), change: text(1000), score: opt(int(1, 5)) }),
-  statement: shape({ account: text(60), net: num(-1e7, 1e7), fees: opt(num(0, 1e6)), contracts: opt(int(0, 1e6)), file: text(120) }),
+  statement: STATEMENT,
   checkin: shape({ mood: int(1, 5), energy: int(1, 5), note: text(300) }),
 };
 const SETTINGS: Record<string, Check> = {
@@ -54,6 +56,7 @@ const GRADE = shape({ grade: int(1, 5), stage: one('entry', 'regrade'), ms: num(
 const MISSED = shape({ date, symbol: (v) => (isSym(v) ? v : bad('unknown instrument')), t: time, side: (v) => (v === 1 || v === -1 ? v : bad('expected 1 or -1')), setup: text(60), entry: opt(price), stop: opt(price), target: opt(price), why: text(1000) });
 const SETUP: Record<string, Check> = { def: opt(shape({ name: text(60), definition: text(4000), criteria: list(text(200), 20), createdAt: time })), status: one('active', 'retired'), statusWhy: text(500) };
 const HYP = shape({ claim: text(300), metric: one('R', 'win', 'net'), facet: text(40), value: text(120), dir: (v) => (v === 1 || v === -1 ? v : bad('expected 1 or -1')), n: int(20, 5000), why: text(1000) });
+const INTENT = shape({ symbol: (v) => (isSym(v) ? v : bad('unknown instrument')), side: (v) => (v === 1 || v === -1 ? v : bad('expected 1 or -1')), setup: text(60), reason: text(2000), stop: opt(price), target: opt(price), confidence: opt(int(0, 100)) });
 const EXPERIMENT = shape({ title: text(120), behaviour: text(400), control: text(400), outcome: one('R', 'quick', 'late', 'rule'), rule: text(140), unit: one('day', 'trade'), days: int(5, 250), power: num(0, 1), effect: num(0, 100), seed: text(64) });
 
 const SUBJECTS: { re: RegExp; fields: Record<string, Check> }[] = [
@@ -62,6 +65,7 @@ const SUBJECTS: { re: RegExp; fields: Record<string, Check> }[] = [
   { re: /^settings$/, fields: SETTINGS },
   { re: /^setup:.{1,60}$/, fields: SETUP },
   { re: /^grade:T:.{1,160}$/, fields: { blind: GRADE } },
+  { re: /^intent:[a-z0-9]{4,30}$/, fields: { ticket: INTENT, withdrawn: text(300) } },
   { re: /^missed:[a-z0-9]{4,30}$/, fields: { record: MISSED, withdrawn: text(300) } },
   { re: /^hyp:[a-z0-9]{4,30}$/, fields: { sealed: HYP, verdict: text(300), withdrawn: text(300) } },
   { re: /^exp:[a-z0-9]{4,30}$/, fields: { protocol: EXPERIMENT, assign: shape({ key: text(80), arm: one('do', 'control'), draw: text(64) }), comply: shape({ key: text(80), followed: bool, note: text(300) }), stop: text(300) } },
@@ -69,6 +73,7 @@ const SUBJECTS: { re: RegExp; fields: Record<string, Check> }[] = [
   { re: /^ledger$/, fields: { compared: list(text(200), 2000) } },
   { re: /^letter:[a-z]+:[0-9W-]{4,12}$/, fields: { read: bool, reply: text(4000) } },
   { re: /^recon:\d{4}-\d{2}-\d{2}:[^\0]{1,60}$/, fields: { note: text(500), accepted: bool } },
+  { re: /^stmt:\d{4}-\d{2}-\d{2}:[^\0]{1,60}$/, fields: { statement: STATEMENT } },
   { re: /^card:[a-z0-9]{4,40}$/, fields: { answer: one('again', 'good') } },
   { re: /^position:.{1,120}$/, fields: { abandoned: shape({ reason: text(300), qty: num(-1e6, 1e6), avg: num(0, 1e6) }) } },
 ];

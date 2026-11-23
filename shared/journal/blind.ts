@@ -4,7 +4,7 @@
  */
 import type { Bar, Sym } from '../types';
 import { daySchedule } from './spec';
-import { liveFills, notesOf, type JournalDoc, type Testimony, type Trade } from './doc';
+import { liveFills, notesOf, type JournalDoc, type NewEntry, type Notes, type Testimony, type Trade } from './doc';
 import type { BarStore } from './bars';
 import type { MarketContext } from './context';
 
@@ -38,3 +38,10 @@ export function blindView(t: Trade, doc: JournalDoc, store: BarStore): BlindView
 
 /** When a day's plan stops being a plan: the regular open (or 09:30 on days without one). */
 export const planLock = (date: string): number => { const s = daySchedule(date); return s.rth?.open ?? s.close - 7.5 * 3_600_000; };
+
+/** Rules that depend on what is already written; the server and the demo both apply them. The reason, or null. */
+export function refusal(notes: Notes, e: NewEntry, now: number): string | null {
+  if (e.subject.startsWith('day:') && e.field === 'plan' && now >= planLock(e.subject.slice(4)) && e.wrote === undefined) return 'The plan locked at the open. Use the session notes instead.';
+  if ((e.field === 'sealed' || e.field === 'protocol') && notes[e.subject]?.[e.field] !== undefined) return 'This is sealed and cannot be changed. Withdraw it and write a new one.';
+  return null;
+}
