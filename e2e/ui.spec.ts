@@ -1,6 +1,7 @@
 /** The interface on the synthetic journal: WCAG 2.2 AA (automated), the keyboard, privacy mode, Back, and visual regression. */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { writeFileSync } from 'node:fs';
 
 const open = async (page: Page, path: string, theme: 'light' | 'dark' = 'light') => {
   await page.goto(`/#/${path}${path.includes('?') ? '&' : '?'}demo&theme=${theme}`);
@@ -11,7 +12,7 @@ const firstTrade = async (page: Page) => { await open(page, 'trades'); await pag
 for (const theme of ['light', 'dark'] as const) {
   test(`WCAG 2.2 AA, ${theme}`, async ({ page }) => {
     const trade = await firstTrade(page);
-    for (const p of ['today', 'trades', 'review', trade, 'settings', 'lab', 'gallery', 'inbox', 'capture?tab=plan', 'capture?tab=import', 'capture?tab=bars', 'capture?tab=statement']) {
+    for (const p of ['today', 'trades', 'review', trade, 'settings', 'lab', 'gallery', 'inbox', 'capture?tab=plan', 'capture?tab=import', 'capture?tab=bars', 'capture?tab=statement', 'inbox?review=1']) {
       await open(page, p, theme);
       const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
       expect(r.violations.map((v) => `${p}: ${v.id} ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([]);
@@ -153,10 +154,89 @@ test('inbox: "I did not trade" clears the day, with undo', async ({ page }) => {
 
 test('no page scrolls sideways on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const p of ['today', 'inbox', 'capture?tab=plan', 'capture?tab=import', 'capture?tab=bars', 'capture?tab=statement', 'trades', 'review', 'lab', 'letters', 'settings']) {
+  for (const p of ['today', 'inbox', 'capture?tab=plan', 'capture?tab=import', 'capture?tab=bars', 'capture?tab=statement', 'trades', 'review', 'lab', 'letters', 'settings', 'inbox?review=1']) {
     await open(page, p);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), p).toBeLessThanOrEqual(0);
   }
+});
+
+test('review queue: 20 trades by keyboard, keystrokes and time reported', async ({ page }) => {
+  // Twenty sample trades, imported first (the mission's acceptance: imported, then reviewed by keyboard).
+  const rows = Array.from({ length: 20 }, (_, i) => { const d = String(2 + (i % 14)).padStart(2, '0'), m = String(31 + i).padStart(2, '0'); return `NQZ6,-2,0,0.25,6${i}1,6${i}2,1,21000.25,2100${i % 9}.75,$1.00,11/${d}/2026 10:${m}:00,11/${d}/2026 10:${m}:30,30sec`; }).join('\n');
+  await open(page, 'capture?tab=import');
+  await dropFile(page, 'twenty.csv', PERF(rows));
+  await page.getByRole('button', { name: 'Preview' }).click();
+  await page.getByRole('button', { name: 'Import 40 fills' }).click();
+  await expect(page.locator('.ok')).toContainText('40 fills imported as 20 trades');
+  await page.goto(page.url().replace(/#\/capture\?tab=import/, '#/inbox?review=1'));
+  await expect(page.locator('#q-n')).toContainText('Trade 1 of ');
+  const keys: number[] = [], ms: number[] = [];
+  const SETUPS = ['Fade', 'Breakout', 'Pullback', 'Range', 'Fade'];
+  for (let k = 0; k < 20; k++) {
+    await expect(page.locator('#q-n')).toContainText(`Trade ${k + 1} of `);
+    const t0 = Date.now(); let n = 0;
+    const type = async (s: string) => { await page.keyboard.type(s); n += s.length; };
+    const press = async (s: string) => { await page.keyboard.press(s); n += 1; };
+    await press('Control+a'); await type(SETUPS[k % 5]);             // Setup (focused on arrival)
+    await press('Tab'); await type('Saw it');                         // Why I took it
+    await press('Tab'); await press('ArrowRight'); await press('Space'); // mistakes: one Tab stop, arrows inside
+    await press('Tab'); await press('Space');                            // feelings: the first one
+    await press('Control+Enter');                                     // save and next
+    await expect(page.locator('.toast')).toContainText('reviewed');
+    keys.push(n); ms.push(Date.now() - t0);
+  }
+  const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+  const report = { what: 'Scripted keyboard review of 20 synthetic trades in the review queue. A script is not a person: the keystroke count is what a person would type for these fields; the time is machine time, not human time.', trades: 20, keystrokes: { total: sum(keys), perTrade: sum(keys) / 20 }, ms: { total: sum(ms), perTradeMedian: [...ms].sort((a, b) => a - b)[10] }, fields: ['setup', 'reason', 'one mistake', 'one feeling', 'reviewed'] };
+  writeFileSync('docs/evidence/phase4-keyboard-review.json', JSON.stringify(report, null, 2) + '\n');
+  expect(sum(keys) / 20).toBeLessThan(22);
+});
+
+test('a missed trade from the M key shows on Today', async ({ page }) => {
+  await open(page, 'today');
+  await page.keyboard.press('m');
+  const d = page.getByRole('dialog', { name: 'Capture' });
+  await d.getByLabel('Time (ET)').fill('10:15');
+  await d.getByLabel('Entry').fill('22500.25');
+  await d.getByLabel('Why I did not take it').fill('Waited for a second push');
+  await d.getByRole('button', { name: 'Keep it' }).click();
+  await expect(page.locator('.sec-missed')).toContainText('Waited for a second push');
+  await expect(page.locator('.sec-missed')).toContainText('22,500.25');
+});
+
+test('fills check: a broker file against the journal, fill by fill; a pasted table reads too', async ({ page }) => {
+  await open(page, 'capture?tab=import');
+  const rows = 'NQZ6,-2,0,0.25,8111,8222,1,21000.25,21010.75,$210.00,11/18/2026 09:31:05,11/18/2026 09:40:00,9min';
+  await page.getByText('Or paste a table').click();
+  await page.getByLabel('Pasted table').fill(PERF(rows).replace(/,/g, '\t'));
+  await page.getByRole('button', { name: 'Preview' }).click();
+  await expect(page.locator('.pv-head')).toContainText('Tradovate');
+  await page.getByRole('button', { name: 'Import 2 fills' }).click();
+  await open(page, 'capture?tab=statement');
+  await page.locator('.fills-check .drop input[type=file]').setInputFiles({ name: 'broker.csv', mimeType: 'text/csv', buffer: Buffer.from(PERF(rows.replace('21010.75', '21011.00') + '\nNQZ6,-2,0,0.25,8333,8444,1,21001.00,21002.00,$20.00,11/18/2026 09:50:00,11/18/2026 09:55:00,5min')) });
+  await page.getByRole('button', { name: 'Compare fills' }).click();
+  await expect(page.locator('.fills-check .pv-head')).toContainText('4 fills · 1 match · 1 differ · 2 missing from the journal · 0 only in the journal');
+});
+
+test('a file that is not a table says what it is', async ({ page }) => {
+  await open(page, 'capture?tab=import');
+  await dropFile(page, 'export.csv', 'PK\u0003\u0004 not really a csv');
+  await page.getByRole('button', { name: 'Preview' }).click();
+  await expect(page.locator('.preview')).toContainText('Excel workbook');
+});
+
+test('a picture on a trade, with a mark', async ({ page }) => {
+  const trade = await firstTrade(page);
+  await open(page, trade);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAE0lEQVR4nGP8z8Dwn4EIwDiqEAD1/gP9dO3K6QAAAABJRU5ErkJggg==', 'base64');
+  await page.locator('input[aria-label=Picture]').setInputFiles({ name: 'chart.png', mimeType: 'image/png', buffer: png });
+  const d = page.getByRole('dialog', { name: 'Marks' });
+  await d.getByLabel('Text for the next mark').fill('Failed here');
+  const box = (await d.locator('.annot-stage svg').boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2); await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.6); await page.mouse.up();
+  await expect(d.locator('.marks')).toContainText('box: Failed here');
+  await d.getByRole('button', { name: 'Save marks' }).click();
+  await expect(page.locator('.thumb')).toHaveAttribute('aria-label', /1 mark/);
 });
 
 for (const p of ['today', 'review', 'trades', 'gallery', 'inbox', 'capture?tab=plan']) for (const theme of ['light', 'dark'] as const) {

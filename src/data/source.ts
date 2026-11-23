@@ -6,7 +6,7 @@ import { BarStore, evidenceFrom, type BarsDoc } from '../../shared/journal/bars'
 import { buildTrades, liveFills, fillKey, testify, type JournalDoc, type NewEntry, type Notes, type Testimony, type Trade } from '../../shared/journal/doc';
 import { journalNotes } from '../../shared/journal/intent';
 import { refusal } from '../../shared/journal/blind';
-import { barsStep, importStep, undoStep, type BarsStep, type ImportSummary } from '../../shared/journal/apply';
+import { barsStep, importStep, reconStep, undoStep, type BarsStep, type ImportSummary, type ReconStep } from '../../shared/journal/apply';
 import type { Mapping } from '../../shared/journal/importer';
 import type { OpenPosition } from '../../shared/journal/model';
 import { tradingDate } from '../../shared/journal/spec';
@@ -26,6 +26,7 @@ export interface Snapshot {
 export interface TradeDetail { bars: Bar[]; source: { sym: Sym; proxy: boolean } | null; history: Testimony[] }
 export interface ImportOpts { text: string; file: string; preset: string; tz: string; account?: string; simulated?: boolean; mapping?: Mapping; dateOrder?: 'auto' | 'mdy' | 'dmy' }
 export type ImportResult = { ok: true; plan: ImportSummary; batchId?: string } | { ok: false; reason: string };
+export type ReconResult = ({ ok: true } & ReconStep) | { ok: false; reason: string };
 export type BarsResult = ({ ok: true } & Omit<BarsStep, 'next'>) | { ok: false; reason: string };
 type Result = { ok: true } | { ok: false; reason: string };
 export interface Source {
@@ -38,6 +39,12 @@ export interface Source {
   testify(list: NewEntry[]): Promise<Result>;
   importCsv(o: ImportOpts, commit: boolean): Promise<ImportResult>;
   undoImport(id: string): Promise<Result>;
+  /** Compare a broker's fills file with the journal; writes nothing. */
+  reconcileFile(o: ImportOpts): Promise<ReconResult>;
+  /** Keep an image or a voice note; returns its content id (SHA-256). */
+  addMedia(file: Blob, name: string): Promise<{ ok: true; id: string } | { ok: false; reason: string }>;
+  /** A local URL for a kept image or recording. */
+  mediaUrl(id: string): Promise<string | null>;
   importBars(o: { text: string; file: string; tz: string; symbol?: Sym }, commit: boolean): Promise<BarsResult>;
 }
 
@@ -55,6 +62,10 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 const post = async <T,>(path: string, body: unknown): Promise<T | { ok: false; reason: string }> => { try { return await api<T>(path, { method: 'POST', body: JSON.stringify(body) }); } catch (e) { return { ok: false, reason: (e as Error).message }; } };
 
+const b64 = (b: Blob) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] ?? ''); r.onerror = () => no(r.error); r.readAsDataURL(b); });
+const urls = new Map<string, string>();
+const MEDIA = /^(image\/(png|jpeg|webp|gif)|audio\/(webm|ogg|mp4|mpeg|wav))$/;
+
 export const live: Source = {
   kind: 'live', label: '',
   async load() { const v = await api<Omit<Snapshot, 'today' | 'now'> & { at: number }>('/api/journal'); return { ...v, today: tradingDate(v.at), now: v.at }; },
@@ -67,6 +78,17 @@ export const live: Source = {
   importCsv: (o, commit) => post<ImportResult>('/api/journal/import', { ...o, commit }),
   async undoImport(id) { const r = await post<{ ok: boolean; reason?: string }>('/api/journal/import/undo', { id }); return r.ok ? { ok: true } : { ok: false, reason: r.reason ?? 'Not undone.' }; },
   importBars: (o, commit) => post<BarsResult>('/api/journal/bars', { ...o, commit }),
+  reconcileFile: (o) => post<ReconResult>('/api/journal/import', { ...o, reconcile: true }),
+  async addMedia(file, name) {
+    const r = await post<{ ok: boolean; id?: string; reason?: string }>('/api/journal/media', { mime: file.type.split(';')[0], name, data: await b64(file) });
+    return r.ok && 'id' in r && r.id ? { ok: true, id: r.id } : { ok: false, reason: ('reason' in r && r.reason) || 'Not kept.' };
+  },
+  async mediaUrl(id) {
+    if (urls.has(id)) return urls.get(id)!;
+    const t = token.get(), r = await fetch(`/api/journal/media?id=${encodeURIComponent(id)}`, { headers: t ? { authorization: `Bearer ${t}` } : {} });
+    if (!r.ok) return null;
+    const u = URL.createObjectURL(await r.blob()); urls.set(id, u); return u;
+  },
 };
 
 /** Synthetic: the same pure code the server runs, on a generated journal. */
@@ -105,6 +127,16 @@ export function demo(seed = 7): Source {
         return { ok: true, plan: step.plan, batchId: commit ? step.batchId : undefined };
       } catch (e) { return { ok: false, reason: (e as Error).message }; }
     },
+    async reconcileFile(o) { try { return { ok: true, ...reconStep(doc, o.text, { preset: o.preset, tz: o.tz, account: o.account, mapping: o.mapping }) }; } catch (e) { return { ok: false, reason: (e as Error).message }; } },
+    async addMedia(file, name) {
+      const mime = file.type.split(';')[0];
+      if (!MEDIA.test(mime)) return { ok: false, reason: 'Only PNG, JPEG, WebP or GIF images and WebM, OGG, MP4, MP3 or WAV audio can be attached.' };
+      if (file.size > 6 * 1048576) return { ok: false, reason: `The file is ${(file.size / 1048576).toFixed(1)} MB; the limit is 6 MB.` };
+      const id = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))].map((x) => x.toString(16).padStart(2, '0')).join('');
+      if (!urls.has(id)) urls.set(id, URL.createObjectURL(file));
+      void name; return { ok: true, id };
+    },
+    async mediaUrl(id) { return urls.get(id) ?? null; },
     async undoImport(id) { const r = undoStep(doc, id, now()); if (!r.ok) return r; doc = r.next; rev++; return { ok: true }; },
     async importBars(o, commit) {
       const { next, ...r } = barsStep(doc, bars, o.text, o, now());

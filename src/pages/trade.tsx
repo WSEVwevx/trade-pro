@@ -10,6 +10,7 @@ import { useApp } from '../state';
 import { Head, Problem, Skeleton } from '../ui/chrome';
 import { dateLong, dur, Money, plain, price, Price, R, rText, signClass, signed, time } from '../ui/num';
 import { Fingerprint, fingerprintText } from '../ui/viz';
+import { Attachments } from '../ui/media';
 
 export function TradePage({ id }: { id: string }) {
   const snap = useApp((s) => s.snap)!, d = useApp((s) => s.d)!, source = useApp((s) => s.source);
@@ -69,6 +70,7 @@ export function TradePage({ id }: { id: string }) {
       <section className="sec sec-edit" aria-labelledby="e-h">
         <h2 id="e-h" className="label">Review</h2>
         <Review t={t} />
+        <Attachments t={t} />
         {claims.length ? <p className="muted">Part of: {claims.map((c) => <a key={c.key} href={href('review', { claim: c.key })}>{c.title}</a>)}</p> : null}
       </section>
     </div>

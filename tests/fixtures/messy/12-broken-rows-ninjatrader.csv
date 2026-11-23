@@ -1,0 +1,5 @@
+Instrument,Action,Quantity,Price,Time,ID,E/X,Position,Order ID,Name,Commission,Rate,Account,Connection
+ES 12-26,Buy,1,6000.25,11/6/2026 10:00:00 AM,e1,Entry,1 L,o1,Entry,$2.09,1,Sim101,Live
+ES 12-26,Sell,1,n/a,11/6/2026 10:05:00 AM,e2,Exit,-,o2,Exit,$2.09,1,Sim101,Live
+ES 12-26,Sell,1,6002.25,31/31/2026 10:05:00,e3,Exit,-,o3,Exit,$2.09,1,Sim101,Live
+ES 12-26,Sell,1,6002.25,11/6/2026 10:06:00 AM,e4,Exit,-,o4,Exit,$2.09,1,Sim101,Live

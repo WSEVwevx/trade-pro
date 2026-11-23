@@ -15,6 +15,7 @@ import { Review } from './pages/review';
 import { Gallery, Lab, Letters, Settings } from './pages/other';
 import { Capture } from './pages/capture';
 import { Inbox } from './pages/inbox';
+import { startPwa } from './data/incoming';
 
 function App() {
   const s = useApp(), route = useRoute();
@@ -57,4 +58,5 @@ function Empty() {
 }
 
 applyRoot(useApp.getState());
+startPwa();
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);

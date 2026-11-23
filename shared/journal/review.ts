@@ -20,7 +20,8 @@ export interface Claim {
   /** The strongest evidence for and against, in words. */
   for: string; against: string;
   ids: string[];
-  state: 'found' | 'nothing' | 'too-early';
+  /** held: the check found something, but the record is too incomplete for the app to say it. */
+  state: 'found' | 'nothing' | 'too-early' | 'held';
   /** For silence: how often this check finds a typical case with this many trades. */
   power: number | null;
 }
@@ -129,3 +130,17 @@ export function bySource(trades: Trade[], show: Provenance[] | 'real'): Trade[] 
   return show === 'real' ? trades.filter((t) => isReal(t.prov)) : trades.filter((t) => show.includes(t.prov));
 }
 export const dayOf = (t: number) => tradingDate(t);
+
+/**
+ * The record's completeness limits what may be claimed. Below 50% nothing found is said (it is shown as held back,
+ * with why), and the verdict cannot be more than "too early". From 50% to 80% findings are said with the gap named as
+ * the first piece of evidence against them, and no experiment is suggested from them.
+ */
+export function gateClaims(claims: Claim[], verdict: Verdict, c: Completeness): { claims: Claim[]; verdict: Verdict; suggest: boolean } {
+  if (c.limit === 'full') return { claims, verdict, suggest: true };
+  const gap = `The record is ${c.score}% complete; what is missing could change this.`;
+  if (c.limit === 'cautious') return { claims: claims.map((x) => (x.state === 'found' ? { ...x, against: `${gap} ${x.against}` } : x)), verdict, suggest: false };
+  const held = claims.map((x): Claim => (x.state === 'found' ? { ...x, state: 'held', says: `Held back. ${x.says} But the record is only ${c.score}% complete, and a finding on an incomplete record can come from what is missing.`, against: gap } : x));
+  const v: Verdict = verdict.state === 'skill' || verdict.state === 'harm' ? { ...verdict, state: 'too-early', sentence: `Too early to tell. The record is ${c.score}% complete, below the 50% needed before anything is judged. ${verdict.sentence}` } : verdict;
+  return { claims: held, verdict: v, suggest: false };
+}

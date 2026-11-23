@@ -7,6 +7,7 @@ import { dateShort, money, rText } from './num';
 import { solidR } from '../../shared/journal/doc';
 import { SYMBOLS, type Sym } from '../../shared/types';
 import { PriceInput } from './price';
+import { zonedTime } from '../../shared/journal/importer';
 
 export function Mark() {
   return <svg className="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17 L9 11 L13 14 L21 6" /><line x1="3" x2="21" y1="21" y2="21" /></svg>;
@@ -90,6 +91,8 @@ export function Palette() {
       ...SECTIONS.map((s) => ({ label: `Go to ${s.label}`, hint: s.question, run: () => go(s.key) })),
       { label: 'Capture a note', hint: 'N', run: () => useApp.setState({ capture: true, captureKind: 'note' }) },
       { label: 'Intent ticket', hint: 'I', run: () => useApp.setState({ capture: true, captureKind: 'intent' }) },
+      { label: 'Missed trade', hint: 'M', run: () => useApp.setState({ capture: true, captureKind: 'missed' }) },
+      { label: 'Review trades one at a time', run: () => go('inbox', { review: '1' }) },
       { label: 'Write the plan', run: () => go('capture', { tab: 'plan' }) },
       { label: 'Import fills', run: () => go('capture', { tab: 'import' }) },
       { label: 'Import minute bars', run: () => go('capture', { tab: 'bars' }) },
@@ -133,7 +136,7 @@ export function Palette() {
 
 // ── ? ───────────────────────────────────────────────────────────────────
 export const SHORTCUTS: [string, string][] = [
-  ['Ctrl K', 'Search and commands'], ['N', 'Capture a note'], ['I', 'Intent ticket, before a trade'], ['?', 'This sheet'], ['P', 'Hide or show money'],
+  ['Ctrl K', 'Search and commands'], ['N', 'Capture a note'], ['I', 'Intent ticket, before a trade'], ['M', 'A trade I saw and did not take'], ['?', 'This sheet'], ['P', 'Hide or show money'],
   ['G then T / R / V / L / E', 'Today, Trades, Review, Lab, Letters'], ['J K or arrows', 'Move in a table'], ['Enter', 'Open the row'], ['C', 'Copy the row'],
   ['[ and ]', 'Previous and next trade'], ['Esc', 'Close'],
 ];
@@ -161,7 +164,7 @@ export function Capture() {
   const open = useApp((s) => s.capture), kind = useApp((s) => s.captureKind), snap = useApp((s) => s.snap), source = useApp((s) => s.source);
   if (!open || !snap) return null;
   const close = () => useApp.getState().open('capture', false);
-  const setKind = (k: 'note' | 'intent') => useApp.setState({ captureKind: k });
+  const setKind = (k: 'note' | 'intent' | 'missed') => useApp.setState({ captureKind: k });
   return (
     <div className="scrim" onMouseDown={close}>
       <div className="dialog capture" role="dialog" aria-modal="true" aria-labelledby="cap-h" onMouseDown={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === 'Escape') close(); }}>
@@ -170,9 +173,10 @@ export function Capture() {
           <div className="seg" role="radiogroup" aria-label="What">
             <button type="button" role="radio" aria-checked={kind === 'note'} className="seg-b" onClick={() => setKind('note')}>Note</button>
             <button type="button" role="radio" aria-checked={kind === 'intent'} className="seg-b" onClick={() => setKind('intent')}>Intent ticket</button>
+            <button type="button" role="radio" aria-checked={kind === 'missed'} className="seg-b" onClick={() => setKind('missed')}>Missed trade</button>
           </div>
         </div>
-        {kind === 'note' ? <NoteForm close={close} /> : <IntentForm close={close} />}
+        {kind === 'note' ? <NoteForm close={close} /> : kind === 'intent' ? <IntentForm close={close} /> : <MissedForm close={close} />}
         <p className="cap-more muted">{source.kind === 'demo' ? 'Synthetic journal: kept in this tab only. ' : ''}Also: <a href={href('capture', { tab: 'plan' })} onClick={close}>write the plan</a> · <a href={href('capture', { tab: 'import' })} onClick={close}>import fills</a> · <a href={href('capture', { tab: 'statement' })} onClick={close}>check a statement</a></p>
       </div>
     </div>
@@ -199,6 +203,41 @@ function NoteForm({ close }: { close: () => void }) {
         onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void save(); }} />
       <div className="row-end"><span className="muted">Ctrl Enter saves.</span><button type="button" className="btn" onClick={close}>Cancel</button><button type="button" className="btn primary" onClick={() => void save()} disabled={!text.trim()}>Save note</button></div>
     </>
+  );
+}
+/** A trade I saw and did not take. Its time is today's, in New York; written now, so the record shows how late. */
+function MissedForm({ close }: { close: () => void }) {
+  const snap = useApp((s) => s.snap)!, d = useApp((s) => s.d);
+  const nowEt = new Date(snap.now).toLocaleTimeString('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false });
+  const [sym, setSym] = useState<Sym>('NQ'), [side, setSide] = useState<1 | -1>(1), [at, setAt] = useState(nowEt), [setup, setSetup] = useState(''), [why, setWhy] = useState('');
+  const [entry, setEntry] = useState<number | null>(null), [stop, setStop] = useState<number | null>(null), [target, setTarget] = useState<number | null>(null);
+  const [y, mo, dd] = snap.today.split('-').map(Number), [h, mi] = at.split(':').map(Number);
+  const t = Number.isFinite(h) && Number.isFinite(mi) ? zonedTime(y, mo - 1, dd, h, mi, 0, 0, 'America/New_York') : NaN;
+  const ok = Number.isFinite(t) && t <= snap.now + 60_000;
+  const save = async () => {
+    const id = `missed:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    close();
+    await useApp.getState().testify([{ subject: id, field: 'record', value: { date: snap.today, symbol: sym, t, side, setup: setup.trim(), entry, stop, target, why: why.trim() } }],
+      { text: 'Missed trade kept.', back: [{ subject: id, field: 'withdrawn', value: 'undone' }] });
+  };
+  return (
+    <form className="intent" onSubmit={(e) => { e.preventDefault(); if (ok) void save(); }}>
+      <div className="row-start">
+        <div className="seg" role="radiogroup" aria-label="Contract">{SYMBOLS.map((x) => <button type="button" key={x} role="radio" aria-checked={sym === x} className="seg-b" onClick={() => setSym(x)}>{x}</button>)}</div>
+        <div className="seg" role="radiogroup" aria-label="Side"><button type="button" role="radio" aria-checked={side === 1} className="seg-b" onClick={() => setSide(1)}>Long</button><button type="button" role="radio" aria-checked={side === -1} className="seg-b" onClick={() => setSide(-1)}>Short</button></div>
+        <label className="fld">Time (ET)<input type="time" value={at} onChange={(e) => setAt(e.target.value)} autoFocus /></label>
+      </div>
+      <div className="row-start intent-n">
+        <label className="fld">Entry<PriceInput label="Entry" value={entry} onChange={setEntry} /></label>
+        <label className="fld">Stop<PriceInput label="Stop" value={stop} onChange={setStop} /></label>
+        <label className="fld">Target<PriceInput label="Target" value={target} onChange={setTarget} /></label>
+      </div>
+      <label className="fld">Setup<input list="cap-setups" value={setup} onChange={(e) => setSetup(e.target.value)} /></label>
+      <datalist id="cap-setups">{(d?.setups ?? []).map((x) => <option key={x} value={x} />)}</datalist>
+      <label className="fld">Why I did not take it<textarea rows={2} value={why} onChange={(e) => setWhy(e.target.value)} /></label>
+      {!ok ? <p className="warn-t" role="alert">The time is later than now.</p> : null}
+      <div className="row-end"><span className="muted">Kept for {snap.today}; never counted as a trade.</span><button type="button" className="btn" onClick={close}>Cancel</button><button className="btn primary" disabled={!ok}>Keep it</button></div>
+    </form>
   );
 }
 function IntentForm({ close }: { close: () => void }) {
@@ -244,6 +283,7 @@ export function useKeys() {
       if (e.key === '?') { e.preventDefault(); st.open('help'); }
       else if (e.key === 'n') { e.preventDefault(); useApp.setState({ capture: true, captureKind: 'note' }); }
       else if (e.key === 'i') { e.preventDefault(); useApp.setState({ capture: true, captureKind: 'intent' }); }
+      else if (e.key === 'm') { e.preventDefault(); useApp.setState({ capture: true, captureKind: 'missed' }); }
       else if (e.key === 'p') st.set('privacy', !st.privacy);
       else if (e.key === 'g') g = Date.now();
       else if (Date.now() - g < 1200) {

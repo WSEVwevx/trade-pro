@@ -1,0 +1,3 @@
+Symbol,Side,Type,Qty,Limit Price,Stop Price,Fill Price,Status,Commission,Leverage,Margin,Placing Time,Closing Time,Order ID
+CME_MINI:ESZ2026,Buy,Market,1,,,6000.25,Filled,,,,13/11/2026 09:40:00,13/11/2026 09:40:00,3001
+CME_MINI:ESZ2026,Sell,Limit,1,6004,,6004,Filled,,,,13/11/2026 09:41:00,13/11/2026 09:55:00,3002

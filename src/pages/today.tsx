@@ -7,7 +7,8 @@ import { href } from '../router';
 import { useApp } from '../state';
 import { Head } from '../ui/chrome';
 import { InboxList } from './inbox';
-import { dateLong, dateShort, Money, N, R, rText, signClass, time } from '../ui/num';
+import { dateLong, dateShort, dur, Money, N, price, R, rText, signClass, time } from '../ui/num';
+import { missedOf } from '../../shared/journal/capture';
 import { Fingerprint, SessionRibbon } from '../ui/viz';
 
 interface Plan { bias?: string; levels?: { name: string; price: number | null }[]; scenarios?: { if: string; then: string; setup: string }[]; experiment?: string }
@@ -25,7 +26,7 @@ export function Today() {
   const lim = d.settings.limits, losses = streakOfLosses(trades);
   const over = (lim.maxLossDay > 0 && -net >= lim.maxLossDay) || (lim.lossesInRow > 0 && losses >= lim.lossesInRow) || (lim.maxTrades > 0 && trades.length > lim.maxTrades);
   const week = d.days.slice(-10);
-  const sch = daySchedule(date);
+  const sch = daySchedule(date), missed = missedOf(snap.notes).filter((m) => m.date === date);
 
   return (
     <div className="page today">
@@ -70,6 +71,15 @@ export function Today() {
           </ol>
         ) : <p className="quiet">No trades on this day.{source.kind === 'live' ? ' Fills arrive when you import a statement.' : ''}</p>}
       </section>
+
+      {missed.length ? (
+        <section className="sec sec-missed" aria-labelledby="ms-h">
+          <h2 id="ms-h" className="label">Seen, not taken</h2>
+          <ol className="tlist missed">
+            {missed.map((m) => <li key={m.id} className="tl"><span className="tl-time num">{time(m.t)}</span><span className="tl-what">{m.symbol} {m.side > 0 ? 'long' : 'short'}{m.entry !== null ? <> at <span className="num">{price(m.entry)}</span></> : null}{m.setup ? ` · ${m.setup}` : ''}</span><span className="tl-setup muted">{m.why || 'no reason written'}{m.written - m.t > 30 * 60_000 ? ` · written ${dur(m.written - m.t)} later` : ''}</span></li>)}
+          </ol>
+        </section>
+      ) : null}
 
       <section className="sec sec-plan" aria-labelledby="pl-h">
         <h2 id="pl-h" className="label">The plan, as written</h2>

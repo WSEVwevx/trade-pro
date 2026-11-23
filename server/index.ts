@@ -27,6 +27,7 @@ import { Alerter } from './ops/alerter';
 import { notifierFrom } from './ops/notify';
 import { STATUS_HEADERS, createOps, statusHtml } from './ops/observe';
 import { PushService, idOf, sanitizeSub } from './push';
+import { startWatch } from './watch';
 
 // Settings were renamed from KESTREL_* to TRADEPRO_*; the old names still work.
 for (const [k, v] of Object.entries(process.env)) if (k.startsWith('KESTREL_') && process.env[`TRADEPRO_${k.slice(8)}`] === undefined) process.env[`TRADEPRO_${k.slice(8)}`] = v;
@@ -244,6 +245,8 @@ async function journalRoute(url: string, req: IncomingMessage, res: ServerRespon
     if (b.commit === true && journal.readOnly) return json(res, 409, { ok: false, reason: journal.problem });
     if (p === '/bars') return json(res, 200, await journal.importBars(b.text, { tz, symbol: isSym(b.symbol) ? b.symbol : undefined, file }, b.commit === true));
     const mapping = b.mapping && typeof b.mapping === 'object' ? Object.fromEntries(Object.entries(b.mapping as Record<string, unknown>).filter(([k, v]) => k.length < 30 && typeof v === 'string').map(([k, v]) => [k, (v as string).slice(0, 120)]).slice(0, 30)) : undefined;
+    // A broker's fills file compared with the journal, fill by fill: read only.
+    if (b.reconcile === true) return json(res, 200, { ok: true, ...journal.reconcile(b.text, { preset: typeof b.preset === 'string' ? b.preset.slice(0, 40) : 'auto', mapping, tz, account: typeof b.account === 'string' ? b.account.trim().slice(0, 60) : undefined }) });
     const r = await journal.importCsv(b.text, {
       preset: typeof b.preset === 'string' ? b.preset.slice(0, 40) : 'auto', mapping, tz, dateOrder: b.dateOrder === 'mdy' || b.dateOrder === 'dmy' ? b.dateOrder : 'auto',
       account: typeof b.account === 'string' ? b.account.trim().slice(0, 60) : undefined, simulated: b.simulated === true, keepLikelyRecorded: b.keepLikelyRecorded === true, file,
@@ -462,6 +465,10 @@ setInterval(() => {
 setInterval(() => void remind().catch((e) => console.error('[remind]', e)), 60_000);
 setInterval(() => { if (repl.writable) void journal.backup(); }, 6 * 3_600_000);
 journalFlush = () => journal.flush();
+if (process.env.TRADEPRO_WATCH && repl.role === 'primary') startWatch({
+  dir: path.resolve(process.env.TRADEPRO_WATCH), dataDir: DATA, tz: process.env.TRADEPRO_WATCH_TZ || 'America/New_York', isPublic: EXPOSURE.isPublic, log: (x) => console.log(x),
+  importText: async (text, file) => { const r = await journal.importCsv(text, { preset: 'auto', tz: process.env.TRADEPRO_WATCH_TZ || 'America/New_York', file }, true); audit.add('journal.import', 'watch', { file: file.slice(0, 80), fills: r.plan.newFills }); return { fills: r.plan.newFills, reason: r.plan.newFills ? undefined : r.plan.warnings[0] ?? 'nothing new' }; },
+});
 socketsClose = () => { for (const ws of clients.keys()) ws.close(1012, 'server switching'); };
 let stopping = false;
 const shutdown = () => {

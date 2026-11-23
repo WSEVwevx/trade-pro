@@ -266,11 +266,27 @@ export interface ParsedImport {
 const FILLED = /^(filled|fill|complete|completed|executed|partially filled|partial|partfilled)$/i;
 
 /** Parse a CSV export into fills (no journal access: duplicates are resolved by `planImport`). */
+/** Files that are not a table at all, with what to do instead. Null when the text may be a table. */
+function notATable(text: string): string | null {
+  const head = text.slice(0, 2000);
+  if (head.startsWith('PK\u0003\u0004')) return 'This is an Excel workbook (or another zip file), not a CSV. In Excel choose File → Save As → CSV, then import that file.';
+  if (head.startsWith('%PDF')) return 'This is a PDF. Only PDFs whose pages hold real text can be read; export a CSV from the platform if you can.';
+  if (/^\s*<(!doctype html|html|\?xml|table)/i.test(head)) return 'This is a web page or XML saved from the browser, not a CSV. Use the platform’s Export or Download CSV, or copy the table on the page and paste it under “Or paste a table”.';
+  const odd = [...head].filter((c) => c === '\u0000' || c === '\ufffd').length;
+  if (odd > 4) return 'This file is not text. Export a CSV from the platform.';
+  return null;
+}
+/** Summary rows that platforms put at the bottom of an export. */
+const TOTALS = /^\s*(grand\s+)?(total|totals|summary)\s*:?\s*$/i;
+
 export function parseImport(text: string, opts: ImportOptions): ParsedImport {
-  const { header, rows } = parseCsv(text);
+  const parsedCsv = parseCsv(text), header = parsedCsv.header;
+  const rows = parsedCsv.rows, totals = rows.filter((r) => TOTALS.test(r[0] ?? '')).length;
   const want = opts.preset ?? 'auto';
   const preset = want === 'custom' ? CUSTOM : want === 'auto' ? detectPreset(header) : PRESETS.find((p) => p.id === want) ?? null;
   const base: ParsedImport = { preset: preset && { id: preset.id, name: preset.name, shape: preset.shape, howTo: preset.howTo }, header, mapping: {}, missing: [], rows: rows.length, fills: [], skipped: {}, errors: [], warnings: [], dateOrder: 'mdy', hasCommission: false };
+  const why = notATable(text);
+  if (why) return { ...base, header: [], warnings: [why] };
   if (!header.length) return { ...base, warnings: ['The file is empty.'] };
   if (!preset) return { ...base, warnings: ['Could not recognise this file’s columns. Choose a format, or map the columns yourself.'] };
   const mapping: Mapping = { ...mapHeaders(preset, header) };
@@ -278,14 +294,20 @@ export function parseImport(text: string, opts: ImportOptions): ParsedImport {
   const missing = preset.required.filter((f) => !mapping[f]);
   const out: ParsedImport = { ...base, mapping, missing, hasCommission: !!mapping.commission };
   if (missing.length) return { ...out, warnings: [`Missing column${missing.length > 1 ? 's' : ''} for: ${missing.join(', ')}.`] };
+  if (rows.length === totals) return { ...out, warnings: ['The file has column names but no rows: the export may cover days with no fills.'] };
 
   const col = Object.fromEntries(Object.entries(mapping).map(([f, h]) => [f, header.indexOf(h!)])) as Partial<Record<Field, number>>;
   const get = (r: string[], f: Field) => (col[f] != null && col[f]! >= 0 ? (r[col[f]!] ?? '').trim() : '');
   const timeFields: Field[] = preset.shape === 'fills' ? ['time'] : preset.shape === 'buysell' ? ['buyTime', 'sellTime'] : ['entryTime', 'exitTime'];
   const det = detectDateOrder(rows.flatMap((r) => timeFields.map((f) => get(r, f))));
-  const order = opts.dateOrder && opts.dateOrder !== 'auto' ? opts.dateOrder : det.order;
+  // A file written with decimal commas or semicolons comes from a day-first locale; an undecidable date follows it.
+  const european = parsedCsv.delimiter === ';' || rows.slice(0, 50).some((r) => r.some((c) => /^-?\d+,\d{1,4}$/.test(c.trim())));
+  const auto = !opts.dateOrder || opts.dateOrder === 'auto';
+  const order = !auto ? opts.dateOrder as 'mdy' | 'dmy' : det.ambiguous && european ? 'dmy' : det.order;
   out.dateOrder = order;
-  if (det.ambiguous && (!opts.dateOrder || opts.dateOrder === 'auto')) out.warnings.push('Dates like 03/04 could be day/month or month/day; read as month/day. Change “Date order” if that’s wrong.');
+  if (det.ambiguous && auto) out.warnings.push(order === 'dmy'
+    ? 'Dates like 03/04 could be day/month or month/day; read as day/month because the file writes numbers with decimal commas. Change “Date order” if that’s wrong.'
+    : 'Dates like 03/04 could be day/month or month/day; read as month/day. Change “Date order” if that’s wrong.');
 
   const skip = (why: string) => { out.skipped[why] = (out.skipped[why] ?? 0) + 1; };
   const err = (i: number, issue: string) => { if (out.errors.length < 200) out.errors.push({ row: i + 2, issue }); };
@@ -302,6 +324,7 @@ export function parseImport(text: string, opts: ImportOptions): ParsedImport {
   const commissionOf = (r: string[]) => { const c = mapping.commission ? parseNum(get(r, 'commission')) : null; return c == null ? undefined : Math.abs(c); };
 
   rows.forEach((r, i) => {
+    if (TOTALS.test(r[0] ?? '')) return skip('a totals row');
     if (preset.shape === 'fills') {
       const status = get(r, 'status');
       if (status && !FILLED.test(status)) return skip(`status “${status}”`);
@@ -345,6 +368,7 @@ export function parseImport(text: string, opts: ImportOptions): ParsedImport {
       out.fills.push({ ...b, id: id + ':in', side, price: ep, t: et, commission: half }, { ...b, id: id + ':out', side: (-side) as Side, price: xp, t: xt, commission: c == null ? undefined : Math.round((c - half!) * 100) / 100 });
     }
   });
+  if (!out.fills.length && out.skipped['not NQ/MNQ/ES/MES']) out.warnings.push(`No NQ, ES, MNQ or MES fills in this file: ${out.skipped['not NQ/MNQ/ES/MES']} row${out.skipped['not NQ/MNQ/ES/MES'] === 1 ? ' is' : 's are'} other markets, which this journal does not keep.`);
   if (!out.hasCommission) out.warnings.push('No commission column: costs come from your fee schedule (Settings → Journal).');
   if (out.fills.length && out.fills.every((f) => f.t > Date.now() + 86_400_000)) out.warnings.push('All times are in the future — check the timezone and date order.');
   return out;

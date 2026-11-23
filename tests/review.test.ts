@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildTrades, emptyJournal, notesOf, testify } from '../shared/journal/doc';
 import { BarStore, evidenceFrom } from '../shared/journal/bars';
-import { bySource, claimsOf, completenessOf, daysBetween, toM, verdictOf } from '../shared/journal/review';
+import { bySource, claimsOf, completenessOf, daysBetween, gateClaims, toM, verdictOf, type Claim, type Completeness, type Verdict } from '../shared/journal/review';
 import { synthJournal } from '../shared/synth/journal';
 import { et, fill } from './rig';
 
@@ -60,5 +60,29 @@ describe('days and completeness', () => {
     const c = completenessOf(t, n, days);
     expect(c.parts.find((p) => p.label.startsWith('Session days'))).toMatchObject({ have: 2, of: 4 });
     expect(c.limit).toBe('none');
+  });
+});
+
+describe('the record limits what may be claimed', () => {
+  const claim = (state: 'found' | 'nothing'): Claim => ({ key: 'revenge', title: 't', question: 'q', says: 'Something.', n: 40, effect: 0.2, unit: 'share', interval: { lo: 0.1, hi: 0.3 }, level: 'PRE-REGISTERED', for: 'e', against: 'a', ids: [], state, power: 0.8 });
+  const v: Verdict = { state: 'skill', n: 40, days: 20, meanR: 0.3, interval: { lo: 0.1, hi: 0.5 }, more: null, withoutBest3: 0.2, sentence: 'Skill.' };
+  const c = (score: number, limit: Completeness['limit']): Completeness => ({ score, parts: [], limit });
+  it('below 50% nothing found is said and the verdict is too early', () => {
+    const g = gateClaims([claim('found'), claim('nothing')], v, c(40, 'none'));
+    expect(g.claims.map((x) => x.state)).toEqual(['held', 'nothing']);
+    expect(g.claims[0].says).toMatch(/^Held back/);
+    expect(g.verdict.state).toBe('too-early');
+    expect(g.suggest).toBe(false);
+  });
+  it('50-80% says findings with the gap named first, and suggests nothing', () => {
+    const g = gateClaims([claim('found')], v, c(70, 'cautious'));
+    expect(g.claims[0].state).toBe('found');
+    expect(g.claims[0].against).toMatch(/^The record is 70% complete/);
+    expect(g.verdict.state).toBe('skill');
+    expect(g.suggest).toBe(false);
+  });
+  it('a complete record passes unchanged', () => {
+    const cl = [claim('found')];
+    expect(gateClaims(cl, v, c(90, 'full'))).toEqual({ claims: cl, verdict: v, suggest: true });
   });
 });

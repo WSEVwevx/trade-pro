@@ -1,0 +1,19 @@
+{
+  "what": "Scripted keyboard review of 20 synthetic trades in the review queue. A script is not a person: the keystroke count is what a person would type for these fields; the time is machine time, not human time.",
+  "trades": 20,
+  "keystrokes": {
+    "total": 396,
+    "perTrade": 19.8
+  },
+  "ms": {
+    "total": 3360,
+    "perTradeMedian": 169
+  },
+  "fields": [
+    "setup",
+    "reason",
+    "one mistake",
+    "one feeling",
+    "reviewed"
+  ]
+}

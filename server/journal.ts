@@ -16,7 +16,7 @@ import { BarStore, addBars, emptyBars, evidenceFrom, loadBars, parseBars, type B
 import { refusal } from '../shared/journal/blind';
 import { countsOf, makeBackup, mergeJournals, readBackup, type Backup } from '../shared/journal/backup';
 import type { ImportOptions } from '../shared/journal/importer';
-import { barsStep, importStep, undoStep, type ImportSummary } from '../shared/journal/apply';
+import { barsStep, importStep, reconStep, undoStep, type ImportSummary } from '../shared/journal/apply';
 
 const sha = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
 useHash(sha);
@@ -189,6 +189,7 @@ export class JournalStore {
     await this.saveNow(); this.touch();
     return { plan: step.plan, batchId: step.batchId, tradeIds: step.tradeIds };
   }
+  reconcile(text: string, opts: ImportOptions) { return reconStep(this.doc, text, opts); }
   async undoImport(batchId: string, now = Date.now()): Promise<{ ok: boolean; reason?: string; removed?: number }> {
     if (this.readOnly && this.doc.imports.some((x) => x.id === batchId)) return { ok: false, reason: this.problem! };
     const r = undoStep(this.doc, batchId, now);

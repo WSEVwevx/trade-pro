@@ -1,13 +1,13 @@
 /** App state: the snapshot, what is derived from it once, and the reader's preferences (remembered on this device). */
 import { create } from 'zustand';
-import { claimsOf, completenessOf, daysBetween, type Claim, type Completeness, type DayCell, type Verdict } from '../shared/journal/review';
+import { claimsOf, completenessOf, daysBetween, gateClaims, type Claim, type Completeness, type DayCell, type Verdict } from '../shared/journal/review';
 import { inboxOf, statementsOf, type InboxItem } from '../shared/journal/capture';
 import { settingsOf, type JournalSettings, type NewEntry } from '../shared/journal/doc';
 import { AuthError, demo, live, type Snapshot, type Source } from './data/source';
 
 export type Theme = 'light' | 'dark';
 export type Density = 'focus' | 'standard' | 'dense';
-export interface Derived { claims: Claim[]; verdict: Verdict; days: DayCell[]; complete: Completeness; settings: JournalSettings; setups: string[]; inbox: InboxItem[] }
+export interface Derived { claims: Claim[]; verdict: Verdict; suggest: boolean; days: DayCell[]; complete: Completeness; settings: JournalSettings; setups: string[]; inbox: InboxItem[] }
 
 const read = <T,>(k: string, fallback: T): T => { try { const v = localStorage.getItem(k); return v === null ? fallback : (JSON.parse(v) as T); } catch { return fallback; } };
 const keep = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } };
@@ -19,7 +19,7 @@ export interface Undo { id: number; text: string; undo: () => void }
 interface S {
   source: Source; snap: Snapshot | null; d: Derived | null; error: string | null; signIn: boolean;
   theme: Theme; cb: boolean; privacy: boolean; density: Record<string, Density>;
-  palette: boolean; help: boolean; capture: boolean; captureKind: 'note' | 'intent'; save: Save; undo: Undo | null;
+  palette: boolean; help: boolean; capture: boolean; captureKind: 'note' | 'intent' | 'missed'; save: Save; undo: Undo | null;
   load(): Promise<void>;
   useDemo(on: boolean): void;
   set<K extends 'theme' | 'cb' | 'privacy'>(k: K, v: S[K]): void;
@@ -39,7 +39,8 @@ function derive(s: Snapshot): Derived {
   const count = new Map<string, number>();
   for (const t of s.trades) { const k = String(s.notes[t.id]?.setup?.v ?? ''); if (k) count.set(k, (count.get(k) ?? 0) + 1); }
   const barDates = new Set(Object.values(s.bars).flat());
-  return { claims, verdict, days, complete: completenessOf(s.trades, s.notes, days), settings, setups: [...count.entries()].sort((a, b) => b[1] - a[1]).map((x) => x[0]), inbox: inboxOf({ trades: s.trades, notes: s.notes, open: s.open, days, today: s.today, now: s.now, barDates }) };
+  const complete = completenessOf(s.trades, s.notes, days), g = gateClaims(claims, verdict, complete);
+  return { claims: g.claims, verdict: g.verdict, suggest: g.suggest, days, complete, settings, setups: [...count.entries()].sort((a, b) => b[1] - a[1]).map((x) => x[0]), inbox: inboxOf({ trades: s.trades, notes: s.notes, open: s.open, days, today: s.today, now: s.now, barDates }) };
 }
 
 const params = () => new URLSearchParams(typeof location === 'undefined' ? '' : location.hash.split('?')[1] ?? '');

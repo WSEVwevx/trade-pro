@@ -1,0 +1,4 @@
+﻿orderId,Account,Order ID,B/S,Contract,Product,Product Description,avgPrice,filledQty,Fill Time,lastCommandId,Status,_priceFormat,_priceFormatType,_tickSize,spreadDefinitionId,Version ID,Timestamp,Date,Quantity,Text,Type,Limit Price,Stop Price,decimalLimit,decimalStop,Filled Qty,Avg Fill Price,decimalFillAvg
+1,APEX-1,9001, Buy,MNQZ6,MNQ,Micro E-mini,21000.00,2,11/04/2026 09:35:00,1,Filled,-2,0,0.25,,1,11/04/2026 09:35:00,11/04/2026,2,,Market,,,,,2,21000.00,
+2,APEX-1,9002, Sell,MNQZ6,MNQ,Micro E-mini,21004.00,2,11/04/2026 09:50:00,1,Filled,-2,0,0.25,,1,11/04/2026 09:50:00,11/04/2026,2,,Limit,21004,,,,2,21004.00,
+3,APEX-1,9003, Sell,MNQZ6,MNQ,Micro E-mini,,0,,1,Canceled,-2,0,0.25,,1,11/04/2026 09:50:00,11/04/2026,2,,Stop,,20990,,,0,,

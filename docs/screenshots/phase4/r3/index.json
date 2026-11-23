@@ -1,0 +1,29 @@
+{
+ "trade": "T:S0341a",
+ "shots": [
+  "ledger-queue-desk-light.png",
+  "ledger-statement-desk-light.png",
+  "ledger-inbox-desk-light.png",
+  "ledger-queue-wide-light.png",
+  "ledger-statement-wide-light.png",
+  "ledger-inbox-wide-light.png",
+  "ledger-queue-tab-light.png",
+  "ledger-statement-tab-light.png",
+  "ledger-inbox-tab-light.png",
+  "ledger-queue-phone-light.png",
+  "ledger-statement-phone-light.png",
+  "ledger-inbox-phone-light.png",
+  "ledger-queue-desk-dark.png",
+  "ledger-statement-desk-dark.png",
+  "ledger-inbox-desk-dark.png",
+  "ledger-queue-wide-dark.png",
+  "ledger-statement-wide-dark.png",
+  "ledger-inbox-wide-dark.png",
+  "ledger-queue-tab-dark.png",
+  "ledger-statement-tab-dark.png",
+  "ledger-inbox-tab-dark.png",
+  "ledger-queue-phone-dark.png",
+  "ledger-statement-phone-dark.png",
+  "ledger-inbox-phone-dark.png"
+ ]
+}

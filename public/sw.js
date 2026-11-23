@@ -30,8 +30,18 @@ self.addEventListener('activate', (event) => {
 const currentShell = async () => { const shells = (await caches.keys()).filter((k) => k.startsWith(SHELL)); return shells.length ? caches.open(shells[shells.length - 1]) : null; };
 const LIVE = /^\/(api\/|ws$|ws\/|status$|sw\.js$|precache\.json$)/;
 
+// A file shared to the installed app (share sheet): kept for one read by the import screen, never sent anywhere.
+const SHARED = 'tp-shared';
 self.addEventListener('fetch', (event) => {
   const req = event.request;
+  if (req.method === 'POST' && new URL(req.url).pathname === '/share') {
+    event.respondWith((async () => {
+      const form = await req.formData(), f = form.get('file');
+      if (f && typeof f !== 'string') { const c = await caches.open(SHARED); await c.put('/shared-file', new Response(f, { headers: { 'x-name': encodeURIComponent(f.name || 'shared.csv') } })); }
+      return Response.redirect('/#/capture?tab=import&shared=1', 303);
+    })());
+    return;
+  }
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin || LIVE.test(url.pathname)) return;

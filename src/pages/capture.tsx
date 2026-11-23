@@ -2,14 +2,15 @@
  * CAPTURE · Getting what happened into the journal: the plan before the open, fills from the broker's file, minute
  * bars, and the broker's statement to check them against. Every write says when it was written.
  */
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CUSTOM, PRESETS, type Field } from '../../shared/journal/importer';
 import { daySchedule } from '../../shared/journal/spec';
 import { note } from '../../shared/journal/doc';
 import { reconcile } from '../../shared/journal/capture';
 import { addDays } from '../../shared/journal/capture';
 import { SYMBOLS, type Sym } from '../../shared/types';
-import type { BarsResult, ImportResult } from '../data/source';
+import type { BarsResult, ImportResult, ReconResult } from '../data/source';
+import { takeShared } from '../data/incoming';
 import { href, useRoute } from '../router';
 import { useApp } from '../state';
 import { Head, Problem } from '../ui/chrome';
@@ -128,13 +129,19 @@ function DropZone({ f, accept, hint }: { f: ReturnType<typeof useFile>; accept: 
         <span className="muted">or drop it here, or</span>
         <button type="button" className="link" onClick={async () => { const t = await navigator.clipboard?.readText().catch(() => ''); if (t) f.setFile({ name: 'pasted text', text: t }); }}>paste from the clipboard</button>
       </div>
+      <details className="paste">
+        <summary>Or paste a table copied from a web page or spreadsheet</summary>
+        <textarea rows={4} aria-label="Pasted table" placeholder="Columns separated by tabs, commas or semicolons; the first line names them." onChange={(e) => f.setFile(e.target.value.trim() ? { name: 'pasted table', text: e.target.value } : null)} />
+      </details>
     </div>
   );
 }
 
 function ImportFills() {
-  const snap = useApp((s) => s.snap)!, source = useApp((s) => s.source), load = useApp((s) => s.load);
+  const snap = useApp((s) => s.snap)!, source = useApp((s) => s.source), load = useApp((s) => s.load), { q } = useRoute();
   const f = useFile();
+  // A file shared to the app or opened with it arrives here once.
+  useEffect(() => { if (q.get('shared') === '1') void takeShared().then((x) => { if (x) f.setFile(x); }); }, [q.get('shared')]); // eslint-disable-line react-hooks/exhaustive-deps
   const [preset, setPreset] = useState('auto'), [tz, setTz] = useState('America/New_York'), [account, setAccount] = useState(''), [sim, setSim] = useState(false);
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [res, setRes] = useState<ImportResult | null>(null), [busy, setBusy] = useState(false), [done, setDone] = useState<string | null>(null);
@@ -164,7 +171,7 @@ function ImportFills() {
       {res && !res.ok ? <Problem title="The file could not be read">{res.reason}</Problem> : null}
       {plan ? (
         <div className="preview" aria-live="polite">
-          <p className="pv-head">{plan.preset ? <>Read as <strong>{plan.preset.name}</strong>.</> : <strong>The format was not recognised.</strong>} {plan.rows} rows · {plan.newFills} new fills · {plan.newTrades} new trades{plan.newTrades ? <> · net <Money v={plan.net} digits={2} /></> : null}{plan.range ? <> · {dateShort(etDay(plan.range.from))} to {dateShort(etDay(plan.range.to))}</> : null}</p>
+          <p className="pv-head">{plan.preset ? <>Read as <strong>{plan.savedMapping ? 'your saved mapping for these columns' : plan.preset.name}</strong>.</> : <strong>The format was not recognised.</strong>} {plan.rows} rows · {plan.newFills} new fills · {plan.newTrades} new trades{plan.newTrades ? <> · net <Money v={plan.net} digits={2} /></> : null}{plan.range ? <> · {dateShort(etDay(plan.range.from))} to {dateShort(etDay(plan.range.to))}</> : null}</p>
           {plan.preset?.howTo ? <p className="muted small">{plan.preset.howTo}</p> : null}
           {plan.alreadyImported ? <p className="muted">{plan.alreadyImported} fills are already in the journal and will be skipped.</p> : null}
           {plan.likelyRecorded ? <p className="muted">{plan.likelyRecorded} fills look like ones already recorded and will be skipped.</p> : null}
@@ -283,9 +290,44 @@ function StatementCheck() {
             </tr>); })}</tbody>
         </table>
       ) : <p className="quiet">No statement checked yet.</p>}
+      <FillsCheck />
     </section>
   );
 }
+
+/** The broker's own fills file, compared fill by fill. Reads only; to add what is missing, import the same file. */
+function FillsCheck() {
+  const source = useApp((s) => s.source), privacy = useApp((s) => s.privacy), f = useFile();
+  const [tz, setTz] = useState('America/New_York'), [res, setRes] = useState<ReconResult | null>(null), [busy, setBusy] = useState(false);
+  const run = async () => { if (!f.file) return; setBusy(true); setRes(await source.reconcileFile({ text: f.file.text, file: f.file.name, preset: 'auto', tz })); setBusy(false); };
+  const r = res?.ok ? res.recon : null;
+  const row = (x: ReconFill, k: string) => <tr key={k}><td className="num">{new Date(x.t).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}</td><td>{x.contract}</td><td>{x.side > 0 ? 'Buy' : 'Sell'}</td><td className="r num">{x.qty}</td><td className="r num">{price(x.price)}</td></tr>;
+  const head = <thead><tr><th>Time (ET)</th><th>Contract</th><th>Side</th><th className="r">Qty</th><th className="r">Price</th></tr></thead>;
+  return (
+    <div className="desk fills-check">
+      <h3 className="label">Fill by fill</h3>
+      <p className="muted">Drop the broker’s fills or orders export. Every fill is matched to the journal’s by id or time; nothing is written.</p>
+      <DropZone f={f} accept=".csv,.txt,.tsv" hint="The broker’s fills file for the days to check." />
+      <div className="fld-row"><span className="fld-l">Times are in</span><select aria-label="Time zone of the fills file" value={tz} onChange={(e) => setTz(e.target.value)}>{ZONES.map((z) => <option key={z}>{z}</option>)}</select></div>
+      <div className="row-end"><button className="btn" disabled={!f.file || busy} onClick={() => void run()}>{busy ? 'Comparing…' : 'Compare fills'}</button></div>
+      {res && !res.ok ? <p className="warn-t">{res.reason}</p> : null}
+      {res?.ok ? (
+        <div className="preview" aria-live="polite">
+          <p className="pv-head">{res.preset ? <>Read as <strong>{res.preset}</strong>. </> : <strong>The format was not recognised. </strong>}{res.fills} fills · {r!.matched} match · {r!.differ.length} differ · {r!.missing.length} missing from the journal · {r!.extra.length} only in the journal</p>
+          {res.warnings.map((w) => <p key={w} className="warn-t">{w}</p>)}
+          {r!.feeJournal !== null ? <p className="muted">Fees on the paired fills: journal {privacy ? '•••' : money(r!.feeJournal, 2)}, broker {r!.feeBroker === null ? 'not in the file' : privacy ? '•••' : money(r!.feeBroker, 2)}.</p> : null}
+          {r!.differ.length ? <table className="mini"><caption className="label">Different</caption><thead><tr><th>Time (ET)</th><th>Contract</th><th>What differs</th><th className="r">Journal</th><th className="r">Broker</th></tr></thead>
+            <tbody>{r!.differ.map((d, i) => <tr key={i} className="differs"><td className="num">{time(d.broker.t)}</td><td>{d.broker.contract}</td><td>{d.what.join(', ')}</td><td className="r num">{d.journal.qty} @ {price(d.journal.price)}</td><td className="r num">{d.broker.qty} @ {price(d.broker.price)}</td></tr>)}</tbody></table> : null}
+          {r!.missing.length ? <table className="mini"><caption className="label">On the statement, not in the journal</caption>{head}<tbody>{r!.missing.map((x, i) => row(x, 'm' + i))}</tbody></table> : null}
+          {r!.missing.length ? <p><a href={href('capture', { tab: 'import' })}>Import this file</a> to add them; fills already in the journal are skipped.</p> : null}
+          {r!.extra.length ? <table className="mini"><caption className="label">In the journal, not on the statement</caption>{head}<tbody>{r!.extra.map((x, i) => row(x, 'x' + i))}</tbody></table> : null}
+          {!r!.differ.length && !r!.missing.length && !r!.extra.length && res.fills ? <p className="ok">Every fill matches.</p> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+type ReconFill = { t: number; contract: string; side: number; qty: number; price: number };
 
 /** Money as people type it: −125.50, -125.50, $1,250 and (125.50) all read. */
 const toNum = (s: string) => { const t = s.trim().replace(/−/g, '-').replace(/[$,\s]/g, ''); const m = /^\((.*)\)$/.exec(t); return t === '' ? NaN : Number(m ? `-${m[1]}` : t); };

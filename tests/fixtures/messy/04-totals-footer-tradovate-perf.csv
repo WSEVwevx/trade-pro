@@ -1,0 +1,4 @@
+symbol,_priceFormat,_priceFormatType,_tickSize,buyFillId,sellFillId,qty,buyPrice,sellPrice,pnl,boughtTimestamp,soldTimestamp,duration
+ESZ6,-2,0,0.25,111,222,1,6000.25,6002.75,$125.00,11/03/2026 09:31:05,11/03/2026 09:40:00,8min 55sec
+
+Total,,,,,,1,,,$125.00,,,

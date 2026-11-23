@@ -13,12 +13,12 @@ export function Review() {
   const v = d.verdict, focus = q.get('claim');
   const rs = useMemo(() => snap.trades.filter((t) => solidR(t) !== null).sort((a, b) => a.entryTime - b.entryTime).map((t) => solidR(t)!), [snap]);
   const setupOf = useCallback((t: Trade) => note(snap.notes, t.id, 'setup', ''), [snap]);
-  const found = d.claims.filter((c) => c.state === 'found'), quiet = d.claims.filter((c) => c.state !== 'found');
-  const next = found.find((c) => c.key !== 'edge' && c.key !== 'harm');
+  const found = d.claims.filter((c) => c.state === 'found'), quiet = d.claims.filter((c) => c.state !== 'found' && c.state !== 'held');
+  const next = d.suggest ? found.find((c) => c.key !== 'edge' && c.key !== 'harm') : undefined, held = d.claims.filter((c) => c.state === 'held');
   const word = v.state === 'skill' ? 'Skill, so far' : v.state === 'harm' ? 'A real loss, so far' : v.state === 'no-data' ? 'Nothing to judge yet' : 'Too early to tell';
   return (
     <div className="page review">
-      <Head q="Skill, luck, or too early to tell?" title={word} sub={<>{v.n} trades with a known stop over {v.days} days · record {d.complete.score}% complete{d.complete.limit !== 'full' ? ' · claims held back until the record is more complete' : ''}</>} />
+      <Head q="Skill, luck, or too early to tell?" title={word} sub={<>{v.n} trades with a known stop over {v.days} days · record {d.complete.score}% complete{d.complete.limit === 'none' ? ` · ${held.length ? `${held.length} finding${held.length === 1 ? '' : 's'} held back` : 'findings held back'} until the record is at least 50% complete` : d.complete.limit === 'cautious' ? ' · findings shown with the gap in the record named against them' : ''}</>} />
 
       <section className="sec sec-verdict" aria-label="Verdict">
         <p className="verdict">{v.sentence.replace(/^Too early to tell\. /, '')}</p>
@@ -39,6 +39,7 @@ export function Review() {
       <section className="sec sec-claims" aria-labelledby="cl-h">
         <h2 id="cl-h" className="label">What the checks found</h2>
         {found.length ? <ol className="claims">{found.map((c) => <ClaimRow key={c.key} c={c} open={focus === c.key} />)}</ol> : <p className="quiet">Nothing found yet. That is an answer: see how strong each check is below.</p>}
+        {held.length ? <ol className="claims held-list" aria-label="Held back">{held.map((c) => <ClaimRow key={c.key} c={c} open={focus === c.key} />)}</ol> : null}
         <details className="silence" open={!!focus && quiet.some((c) => c.key === focus)}>
           <summary>Checks that found nothing ({quiet.length}), and how strong each one is</summary>
           <ol className="claims quiet-list">{quiet.map((c) => <ClaimRow key={c.key} c={c} open={focus === c.key} />)}</ol>
@@ -47,7 +48,7 @@ export function Review() {
 
       <section className="sec sec-next" aria-labelledby="nx-h">
         <h2 id="nx-h" className="label">One thing to try next</h2>
-        {next ? <p className="next">{next.title}: {next.says} <a href={href('lab', { from: next.key })}>Design an experiment</a></p> : <p className="quiet">Nothing stands out strongly enough to test. Keep the record complete.</p>}
+        {next ? <p className="next">{next.title}: {next.says} <a href={href('lab', { from: next.key })}>Design an experiment</a></p> : !d.suggest ? <p className="quiet">No suggestion while the record is {d.complete.score}% complete. Filling the gaps comes first: see the inbox.</p> : <p className="quiet">Nothing stands out strongly enough to test. Keep the record complete.</p>}
       </section>
 
       <section className="sec sec-map" aria-labelledby="dm-h">
