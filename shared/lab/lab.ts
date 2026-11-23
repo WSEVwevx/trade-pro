@@ -24,7 +24,7 @@ export type Arm = 'do' | 'control';
 export interface Protocol { title: string; behaviour: string; control: string; outcome: Outcome; rule: string; unit: 'day' | 'trade'; days: number; power: number; effect: number; seed: string }
 export interface Experiment { id: string; p: Protocol; sealedAt: number; start: string; dates: string[]; stop: { why: string; at: number } | null }
 
-export const ALPHA = 0.05;
+const ALPHA = 0.05;
 export const MIN_DAYS = 6, MAX_DAYS = 250;
 
 /** What each outcome measures, per trading day; for every outcome except R, fewer is better. */
@@ -98,14 +98,15 @@ export function outcomeOf(o: Outcome, day: Trade[], notes: Notes): number | null
 
 // ── Always-valid interval ──────────────────────────────────────────────────────────────────────────────────────
 /** Tuning so the boundary is tightest near the planned number of pairs. */
-export const rhoFor = (planned: number) => Math.sqrt((-2 * Math.log(ALPHA) + Math.log(-2 * Math.log(ALPHA) + 1)) / Math.max(1, planned));
+const rhoFor = (planned: number) => Math.sqrt((-2 * Math.log(ALPHA) + Math.log(-2 * Math.log(ALPHA) + 1)) / Math.max(1, planned));
 /** Half-width of a 95% normal-mixture confidence sequence for a mean of n values with standard deviation sd. */
 export function csHalf(n: number, sd: number, planned: number): number {
   const r2 = rhoFor(planned) ** 2;
   return sd * Math.sqrt(((2 * (n * r2 + 1)) / (n * n * r2)) * Math.log(Math.sqrt(n * r2 + 1) / ALPHA));
 }
 /** Pairs needed before the interval is drawn, and the weight (in pairs) of the spread known before the start. */
-export const MIN_PAIRS = 5, PRIOR_PAIRS = 4;
+export const MIN_PAIRS = 5;
+const PRIOR_PAIRS = 4;
 /**
  * The 95% always-valid interval for the mean of the pair differences. The spread is shrunk toward the spread
  * known before the first day (PRIOR_PAIRS pseudo-pairs) and inflated by 1 + 1/n, because a spread guessed from
@@ -123,7 +124,7 @@ const meanSd = (xs: number[]) => { const n = xs.length, m = xs.reduce((s, x) => 
 // ── Design ─────────────────────────────────────────────────────────────────────────────────────────────────────
 export interface Design { sdDay: number | null; history: number; effect: number; days: number; power: number; reachable: boolean }
 /** Daily outcomes over past trading days (days without trades count as zero). */
-export function pastDays(o: Outcome, trades: Trade[], notes: Notes, today: string, back = 120): number[] {
+function pastDays(o: Outcome, trades: Trade[], notes: Notes, today: string, back = 120): number[] {
   const byDay = new Map<string, Trade[]>();
   for (const t of trades) byDay.set(t.tradingDate, [...(byDay.get(t.tradingDate) ?? []), t]);
   const out: number[] = [];
@@ -154,7 +155,7 @@ export function design(o: Outcome, trades: Trade[], notes: Notes, today: string,
 }
 
 // ── Result ─────────────────────────────────────────────────────────────────────────────────────────────────────
-export interface LabDay { date: string; arm: Arm; y: number | null; trades: string[]; followed: boolean | null; revealedAt: number | null; firstTrade: number | null; done: boolean }
+interface LabDay { date: string; arm: Arm; y: number | null; trades: string[]; followed: boolean | null; revealedAt: number | null; firstTrade: number | null; done: boolean }
 export interface Result {
   x: Experiment; days: LabDay[]; pairs: number; missingPairs: number; planned: number; priorSd: number;
   est: number | null; interval: { lo: number; hi: number } | null;
@@ -212,7 +213,7 @@ function sentenceOf(x: Experiment, state: Result['state'], answer: Result['answe
 }
 
 // ── Starting points from Review's findings ─────────────────────────────────────────────────────────────────────
-export const TEMPLATES: Record<string, Pick<Protocol, 'title' | 'behaviour' | 'control' | 'outcome' | 'rule'>> = {
+const TEMPLATES: Record<string, Pick<Protocol, 'title' | 'behaviour' | 'control' | 'outcome' | 'rule'>> = {
   revenge: { title: 'A pause after a loss', behaviour: 'Wait 10 minutes after a losing trade before the next entry.', control: 'Trade as usual after a loss.', outcome: 'quick', rule: 'Ten minutes on a clock after every losing exit' },
   sizecreep: { title: 'Steady size', behaviour: 'Keep every trade at my usual size, whatever the last trade did.', control: 'Size as usual.', outcome: 'R', rule: 'Same contracts on every trade' },
   fatigue: { title: 'Stop after three', behaviour: 'Stop trading after three trades.', control: 'Trade as many as usual.', outcome: 'R', rule: 'Platform closed after the third exit' },
@@ -230,4 +231,3 @@ export function revealEntry(x: Experiment, date: string, notes: Notes) {
   return { subject: daySubject(x.id, date), field: 'assign', value: { key: date, arm, draw: drawOf(x.p.seed, k) } };
 }
 export const complyEntry = (x: Experiment, date: string, followed: boolean, why = '') => ({ subject: daySubject(x.id, date), field: 'comply', value: { key: date, followed, note: why } });
-export { daySubject };
