@@ -46,6 +46,12 @@ export interface Verdict {
   withoutBest3: number | null;
   sentence: string;
 }
+/** How long `more` trades take at my own pace (trades with a known stop per trading day, about 21 trading days a month). */
+export const pace = (more: number, n: number, days: number): string => {
+  if (!days || !n) return '';
+  const months = more / (n / days) / 21;
+  return months < 1.5 ? ', within about a month at my pace' : months < 24 ? `, about ${Math.round(months)} months at my pace` : `, about ${Math.round(months / 12)} years at my pace`;
+};
 export function verdictOf(trades: Trade[], fired: Set<DetectorKey>): Verdict {
   const rs = trades.map((t) => [solidR(t), t.tradingDate] as const).filter((x): x is [number, string] => x[0] !== null);
   if (rs.length < 3) return { state: 'no-data', n: rs.length, days: 0, meanR: null, interval: null, more: null, withoutBest3: null, sentence: 'Not enough trades with a known stop to say anything.' };
@@ -60,7 +66,7 @@ export function verdictOf(trades: Trade[], fired: Set<DetectorKey>): Verdict {
   const sentence = state === 'skill' ? `An edge, beyond what luck explains: ${fmtR(f.est)} a trade.`
     : state === 'harm' ? `A loss per unit of risk, beyond what luck explains: ${fmtR(f.est)} a trade.`
     : more === Infinity || more === null ? `Too early to tell. ${fmtR(f.est)} a trade so far; the range still includes zero.`
-    : `Too early to tell. If the true average were ${fmtR(f.est)}, about ${more} more trades would show it.`;
+    : `Too early to tell. If the true average were ${fmtR(f.est)}, about ${more.toLocaleString('en-US')} more trades would show it${pace(more, rs.length, days)}.`;
   return { state, n: rs.length, days, meanR: f.est, interval: iv, more: more === Infinity ? null : more, withoutBest3, sentence };
 }
 
@@ -79,6 +85,7 @@ const SAYS: Record<DetectorKey, (f: Finding) => string> = {
 export function claimsOf(trades: Trade[], notes: Notes, statements: { date: string; net: number; contracts: number }[] = []): { claims: Claim[]; fired: Set<DetectorKey>; verdict: Verdict } {
   const m = toM(trades, notes), keys = DETECTORS.map((d) => d.key).filter((k) => !DISABLED.includes(k));
   const { findings, fired } = runAll({ trades: m, statements }, keys);
+  const dateOf = new Map(m.map((t) => [t.id, t.date])), daysOf = (ids: string[]) => new Set(ids.map((id) => dateOf.get(id))).size;
   const claims = findings.map((f): Claim => {
     const d = DETECTORS.find((x) => x.key === f.key)!, found = fired.has(f.key), power = powerAt(f.key, f.n);
     const crosses = f.interval ? f.interval.lo <= 0 && f.interval.hi >= 0 : true;
@@ -87,7 +94,7 @@ export function claimsOf(trades: Trade[], notes: Notes, statements: { date: stri
       says: f.why ? f.why : found ? SAYS[f.key](f) : silenceMeans(f.key, f.n),
       n: f.n, effect: f.why ? null : r2(f.effect), unit: f.unit, interval: f.interval, level: 'PRE-REGISTERED',
       for: f.why ? '—' : `e-value ${f.e >= 1000 ? '>1000' : f.e.toFixed(1)} (needs ${found ? 'and passes' : 'to pass'} the correction across ${DETECTORS.length} checks)`,
-      against: f.why ? '—' : found ? (crosses ? 'The fixed 95% interval still touches zero.' : `${f.n} trades on ${new Set(m.filter((t) => f.ids.includes(t.id)).map((t) => t.date)).size || '?'} days; one regime could explain it.`) : power !== null && power < 0.5 ? `This check is weak at ${f.n} trades (finds a typical case ${pct(power)} of the time).` : 'Nothing found by a check that usually would.',
+      against: f.why ? '—' : found ? (crosses ? 'The fixed 95% interval still touches zero.' : `${f.n} trades on ${daysOf(f.ids) || '?'} days; one regime could explain it.`) : power !== null && power < 0.5 ? `This check is weak at ${f.n} trades (finds a typical case ${pct(power)} of the time).` : 'Nothing found by a check that usually would.',
       ids: f.ids, state: f.why ? 'too-early' : found ? 'found' : 'nothing', power,
     };
   });

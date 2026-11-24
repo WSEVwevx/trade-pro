@@ -51,7 +51,7 @@ function Verdict() {
           <div><dt>Mean R a trade</dt><dd><R v={v.meanR} /></dd></div>
           <div><dt>Without the best three</dt><dd><R v={v.withoutBest3} /></dd></div>
           <div><dt>95% range</dt><dd className="num">{v.interval ? `${rText(v.interval.lo)} to ${rText(v.interval.hi)}` : '—'}</dd></div>
-          {v.more !== null ? <div><dt>Trades to know</dt><dd className="num">about {v.more} more</dd></div> : null}
+          {v.more !== null ? <div><dt>Trades to know</dt><dd>about <span className="num">{v.more.toLocaleString('en-US')}</span> more</dd></div> : null}
         </dl>
       </section>
 

@@ -8,6 +8,7 @@ import { note, settingsOf, solidR, type Notes, type Trade } from '../journal/doc
 import { facetsOf, type FacetRow } from '../journal/facets';
 import { addDays } from '../journal/capture';
 import { wilson } from '../journal/metrics';
+import { fit, interval95 } from '../evidence/stats';
 import { sayVsDo } from '../mirror/mirror';
 
 export type Metric = 'count' | 'days' | 'net' | 'winRate' | 'meanR' | 'totalR' | 'fees' | 'best' | 'worst' | 'hold' | 'limits';
@@ -156,12 +157,14 @@ export function answer(question: string, trades: Trade[], notes: Notes, today: s
     }
     case 'meanR': case 'totalR': {
       if (!rs.length) return { ...base, kind: 'none', read, n: ts.length, ids, link, text: `None of the ${plural(ts.length, 'trade')}${where} has a known stop, so R is unknown.` };
-      const mean = rs.reduce((s, x) => s + x, 0) / rs.length, sd = rs.length > 1 ? Math.sqrt(rs.reduce((s, x) => s + (x - mean) ** 2, 0) / (rs.length - 1)) : 0, h = 1.96 * sd / Math.sqrt(rs.length);
+      // The same day-clustered fit Review uses: trades on one day are not independent (DECISIONS 186).
+      const withR = ts.filter((t) => solidR(t) !== null), fr = fit(rs, null, withR.map((t) => t.tradingDate)), iv = fr ? interval95(fr) : null;
+      const mean = rs.reduce((s, x) => s + x, 0) / rs.length, h = iv ? (iv.hi - iv.lo) / 2 : 0;
       const top = Math.max(...rs), wo = rs.length > 1 ? (rs.reduce((s, x) => s + x, 0) - top) / (rs.length - 1) : null;
       const unknown = ts.length - rs.length, gap = unknown ? ` ${unknown} more without a known stop are left out.` : '';
       if (q.metric === 'totalR') return { ...base, kind: 'fact', read, value: mean * rs.length, n: rs.length, ids, link, against: wo !== null ? `Without the best trade: ${rT(mean * rs.length - top)}.` : null, text: `${rT(mean * rs.length)} in total over ${plural(rs.length, 'trade')} with a known stop${where}.${gap}${wo !== null ? ` Without the best trade: ${rT(mean * rs.length - top)}.` : ''}` };
-      return { ...base, kind: 'estimate', read, value: mean, n: rs.length, ids, link, interval: rs.length > 1 ? { lo: mean - h, hi: mean + h } : null, against: wo !== null ? `Without the best trade: ${rT(wo)} a trade.` : null,
-        text: `${rT(mean)} a trade over ${plural(rs.length, 'trade')} with a known stop${where}${rs.length > 1 ? ` (95% range ${rT(mean - h)} to ${rT(mean + h)})` : ''}.${wo !== null ? ` Without the best trade: ${rT(wo)}.` : ''}${gap}${rs.length < 30 ? ' Too few to say much.' : ''} Exploratory: one cut among many.` };
+      return { ...base, kind: 'estimate', read, value: mean, n: rs.length, ids, link, interval: iv ? { lo: iv.lo, hi: iv.hi } : null, against: wo !== null ? `Without the best trade: ${rT(wo)} a trade.` : null,
+        text: `${rT(mean)} a trade over ${plural(rs.length, 'trade')} with a known stop${where}${iv ? ` (95% range ${rT(iv.lo)} to ${rT(iv.hi)}, days counted as clusters)` : ' (too few days for a range)'}.${wo !== null ? ` Without the best trade: ${rT(wo)}.` : ''}${gap}${rs.length < 30 ? ' Too few to say much.' : ''} Exploratory: one cut among many.` };
     }
     case 'best': case 'worst': { const t = q.metric === 'best' ? best(ts) : [...ts].sort((a, b) => a.net - b.net)[0], r = solidR(t); return { ...base, kind: 'fact', read, value: t.net, n: ts.length, ids: [t.id], link: { section: `trade/${encodeURIComponent(t.id)}` }, text: `${q.metric === 'best' ? 'Best' : 'Worst'} of ${plural(ts.length, 'trade')}${where}: ${t.symbol} ${t.side > 0 ? 'long' : 'short'} on ${fmtD(t.tradingDate)}, ${money(t.net)}${r !== null ? ` (${rT(r)})` : ''}.` }; }
     case 'hold': { const h = ts.map((t) => t.exitTime - t.entryTime).sort((a, b) => a - b), med = h.length % 2 ? h[(h.length - 1) / 2] : (h[h.length / 2 - 1] + h[h.length / 2]) / 2; const wi = ts.filter((t) => t.outcome === 'win').map((t) => t.exitTime - t.entryTime).sort((a, b) => a - b), lo = ts.filter((t) => t.outcome === 'loss').map((t) => t.exitTime - t.entryTime).sort((a, b) => a - b); const md = (x: number[]) => x.length ? x[Math.floor(x.length / 2)] : null; return { ...base, kind: 'fact', read, value: med, n: ts.length, ids, link, text: `Median hold ${mins(med)} over ${plural(ts.length, 'trade')}${where}${md(wi) !== null && md(lo) !== null ? `: winners ${mins(md(wi)!)}, losers ${mins(md(lo)!)}` : ''}.` }; }

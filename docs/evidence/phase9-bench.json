@@ -1,0 +1,86 @@
+{
+  "at": "2026-11-24",
+  "trades": 10105,
+  "sessions": 5500,
+  "testimony": 87275,
+  "fills": 20391,
+  "synthMs": 11665,
+  "load": {
+    "notes": {
+      "runs": 5,
+      "p50": 11.8,
+      "p95": 14.4,
+      "max": 14.4
+    },
+    "journalNotes": {
+      "runs": 5,
+      "p50": 21,
+      "p95": 23.5,
+      "max": 23.5
+    },
+    "buildTrades": {
+      "runs": 5,
+      "p50": 96.3,
+      "p95": 216,
+      "max": 216
+    }
+  },
+  "budgetMs": 200,
+  "ops": {
+    "derive (every screen, after a load)": {
+      "runs": 20,
+      "p50": 30.8,
+      "p95": 42.9,
+      "max": 51.3
+    },
+    "facets, first time for a snapshot (trades filters, comparisons)": {
+      "runs": 20,
+      "p50": 100.2,
+      "p95": 119.1,
+      "max": 122.5
+    },
+    "review: grades waiting + consistency": {
+      "runs": 20,
+      "p50": 3.8,
+      "p95": 5.5,
+      "max": 10.5
+    },
+    "mirror: luck, calibration, grades, say-vs-do, lessons": {
+      "runs": 20,
+      "p50": 32.7,
+      "p95": 46.3,
+      "max": 46.4
+    },
+    "comparisons through the ledger": {
+      "runs": 10,
+      "p50": 100.2,
+      "p95": 120.9,
+      "max": 120.9
+    },
+    "trade page: most like it at entry": {
+      "runs": 40,
+      "p50": 7.6,
+      "p95": 10.3,
+      "max": 14.7
+    },
+    "coach: one question": {
+      "runs": 40,
+      "p50": 1,
+      "p95": 2,
+      "max": 4.8
+    },
+    "letters: list + one week": {
+      "runs": 20,
+      "p50": 18.9,
+      "p95": 21.8,
+      "max": 22.4
+    },
+    "lab: the running answer": {
+      "runs": 20,
+      "p50": 2.1,
+      "p95": 4.2,
+      "max": 5.6
+    }
+  },
+  "over": []
+}

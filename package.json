@@ -23,7 +23,8 @@
     "budget": "tsx scripts/deploy.ts --budget",
     "chaos": "tsx scripts/chaos.ts",
     "bench": "tsx scripts/bench.ts",
-    "e2e": "playwright test -c e2e/playwright.config.ts e2e/full.spec.ts"
+    "e2e": "playwright test -c e2e/playwright.config.ts e2e/full.spec.ts",
+    "perf": "tsx scripts/perf.ts"
   },
   "dependencies": {
     "@fontsource-variable/newsreader": "^5.3.0",

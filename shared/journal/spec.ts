@@ -60,7 +60,16 @@ export interface DaySchedule {
  * - Early close at 13:15 ET: day after Thanksgiving, Christmas Eve, and July 3 when it's a weekday.
  * Weekends are 'closed'.
  */
+const schedules = new Map<string, DaySchedule>();
+/** The day's schedule; without overrides the answer for a date never changes, so it is kept. */
 export function daySchedule(date: string, overrides: Record<string, Partial<Pick<DaySchedule, 'kind'>> & { closeMin?: number }> = {}): DaySchedule {
+  const plain = overrides[date] === undefined;
+  if (plain) { const hit = schedules.get(date); if (hit) return hit; }
+  const out = scheduleOf(date, overrides);
+  if (plain) { if (schedules.size > 20_000) schedules.clear(); schedules.set(date, Object.freeze(out)); }
+  return out;
+}
+function scheduleOf(date: string, overrides: Record<string, Partial<Pick<DaySchedule, 'kind'>> & { closeMin?: number }>): DaySchedule {
   const [y, m1, d] = date.split('-').map(Number);
   const m = m1 - 1;
   const noon = etTime(y, m, d, 12 * 60);

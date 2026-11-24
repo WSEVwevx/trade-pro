@@ -48,7 +48,7 @@ const startDemo = () => params().has('demo') || read('tp.demo', false);
 let undoSeq = 0;
 
 export const useApp = create<S>((set, get) => ({
-  source: startDemo() ? demo() : live, snap: null, d: null, error: null, signIn: false,
+  source: startDemo() ? demo(7, params().get('demo') === 'big' ? 5500 : undefined) : live, snap: null, d: null, error: null, signIn: false,
   theme: (params().get('theme') as Theme) || read<Theme | null>('tp.theme', null) || systemTheme(),
   cb: read('tp.cb', false), privacy: read('tp.privacy', false), density: read('tp.density', {}),
   palette: false, help: false, capture: false, captureKind: 'note', save: { state: 'idle' }, undo: null,

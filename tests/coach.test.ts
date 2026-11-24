@@ -63,7 +63,7 @@ describe('known answers: numbers (72)', () => {
     expect(a.n).toBe(want.n);
     expect(a.value).toBeCloseTo(want.value, 8);
     expect(a.text.length).toBeGreaterThan(10);
-    if (c.m === 2 || c.m === 3) { expect(a.kind).toBe('estimate'); if (want.n > 1) expect(a.interval).not.toBeNull(); expect(a.text).toMatch(/Exploratory/); }
+    if (c.m === 2 || c.m === 3) { expect(a.kind).toBe('estimate'); if (c.m === 2 && want.n > 1) expect(a.interval).not.toBeNull(); if (c.m === 3) { if (a.interval) expect(a.text).toMatch(/days counted as clusters/); else expect(a.text).toMatch(/too few days for a range/); } expect(a.text).toMatch(/Exploratory/); }
     if (c.m === 1 || c.m === 3 || c.m === 4) if (want.n > 1) expect(a.text).toMatch(/Without the best trade/);
   });
 });

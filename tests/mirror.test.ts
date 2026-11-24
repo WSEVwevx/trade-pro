@@ -106,3 +106,14 @@ describe('comparisons through the ledger', () => {
     for (const c of mirrorCompare(trades, rows, []).compared) { expect(c.n).toBeGreaterThanOrEqual(15); expect(c.interval.lo).toBeLessThanOrEqual(c.interval.hi); expect(c.against.length).toBeGreaterThan(10); }
   });
 });
+
+describe('the ledger correction alone', () => {
+  it('redoing only e-BH for a longer ledger gives the same comparisons as computing them again', async () => {
+    const { withLedger } = await import('../shared/mirror/mirror');
+    const s = synthJournal({ seed: 7 }), notes = journalNotes(s.doc), { trades } = buildTrades(s.doc, evidenceFrom(new BarStore(s.bars)), notes), rows = facetsOf(trades, notes);
+    const led = ['R|a|1', 'R|b|2', 'R|c|3', ...Array.from({ length: 300 }, (_, i) => `R|x|${i}`)];
+    const a = withLedger(mirrorCompare(trades, rows, []), led), b = mirrorCompare(trades, rows, led);
+    expect(a.ledger).toBe(b.ledger);
+    expect(a.compared.map((c) => [c.key, c.finding])).toEqual(b.compared.map((c) => [c.key, c.finding]));
+  });
+});

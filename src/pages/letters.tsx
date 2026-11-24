@@ -57,7 +57,8 @@ function LetterView({ l }: { l: Letter }) {
   const snap = useApp((s) => s.snap)!, testify = useApp((s) => s.testify), source = useApp((s) => s.source);
   const read = note(snap.notes, l.subject, 'read', false), saved = note(snap.notes, l.subject, 'reply', '');
   const [reply, setReply] = useState(saved), [model, setModel] = useState<string | null>(null), [plain, setPlain] = useState<{ text: string; model: string } | { reason: string } | null>(null), [busy, setBusy] = useState(false);
-  useEffect(() => { if (l.complete && !read) void testify([{ subject: l.subject, field: 'read', value: true }]); }, [l.subject]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Marked read once it has been open for a moment, not when a list is flicked through.
+  useEffect(() => { if (!l.complete || read) return; const t = setTimeout(() => void testify([{ subject: l.subject, field: 'read', value: true }]), 1500); return () => clearTimeout(t); }, [l.subject]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { let on = true; source.model().then((m) => on && setModel(m)).catch(() => null); return () => { on = false; }; }, [source]);
   const reword = async () => { setBusy(true); const r = await source.rephrase(letterText(l)); setBusy(false); setPlain(r.ok ? { text: r.text, model: r.model } : { reason: r.reason }); };
   return (

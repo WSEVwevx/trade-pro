@@ -161,6 +161,14 @@ export type EvidenceFn = (t: TradeCore, stop: number | null, target: number | nu
 /** Typed prices are per trade; the latest version counts and shows when it was written. */
 const typedPrice = (n: Notes, id: string, field: 'stop' | 'target') => { const c = n[id]?.[field]; return c && typeof c.v === 'number' ? { price: c.v, at: c.at } : null; };
 
+/**
+ * Testimony that cannot change any trade: day notes, grades, experiments, letters, insights, cards, sealed
+ * hypotheses, reconciliation notes, missed trades and the ledger. Anything else (a trade's own fields, settings,
+ * intent tickets, positions) may change trades, so they are rebuilt.
+ */
+const NOT_TRADES = /^(day|grade|exp|letter|insight|card|hyp|recon|missed):|^ledger$/;
+export const touchesTrades = (list: Pick<NewEntry, 'subject'>[]): boolean => list.some((e) => !NOT_TRADES.test(e.subject));
+
 export function buildTrades(doc: JournalDoc, evidence?: EvidenceFn, notes: Notes = notesOf(doc.testimony), settings: JournalSettings = settingsOf(notes)): { trades: Trade[]; open: OpenPosition[] } {
   const { trades, open } = groupFills(liveFills(doc), settings.fees);
   const stops = indexEvents(doc.stops), targets = indexEvents(doc.targets);

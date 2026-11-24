@@ -3,7 +3,7 @@
  * labelled SYNTHETIC everywhere and never written anywhere but memory. Both run the same pure import steps.
  */
 import { BarStore, evidenceFrom, type BarsDoc } from '../../shared/journal/bars';
-import { buildTrades, liveFills, fillKey, testify, type JournalDoc, type NewEntry, type Notes, type Testimony, type Trade } from '../../shared/journal/doc';
+import { buildTrades, liveFills, fillKey, testify, touchesTrades, type JournalDoc, type NewEntry, type Notes, type Testimony, type Trade } from '../../shared/journal/doc';
 import { journalNotes } from '../../shared/journal/intent';
 import { refusal } from '../../shared/journal/blind';
 import { barsStep, importStep, reconStep, undoStep, type BarsStep, type ImportSummary, type ReconStep } from '../../shared/journal/apply';
@@ -101,16 +101,20 @@ export const live: Source = {
 };
 
 /** Synthetic: the same pure code the server runs, on a generated journal. */
-export function demo(seed = 7): Source {
-  const s = synthJournal({ seed });
+/** `sessions` sizes the journal; `?demo=big` asks for about 10,000 trades, for performance checks. */
+export function demo(seed = 7, sessions?: number): Source {
+  const s = synthJournal({ seed, sessions });
   let doc: JournalDoc = s.doc, bars: BarsDoc = s.bars, rev = 0, store = new BarStore(bars), ev = evidenceFrom(store);
   const end = Date.parse(s.end + 'T21:30:00Z'), compared = new Set<string>();
-  let clock = end;
+  let clock = end, tradesK = 0, built: { doc: JournalDoc; ev: typeof ev; k: number; trades: Trade[]; open: OpenPosition[] } | null = null;
   const now = () => (clock = Math.max(clock + 1000, (doc.testimony.at(-1)?.at ?? 0) + 1000));
   return {
     kind: 'demo', label: 'SYNTHETIC',
     async load() {
-      const notes = journalNotes(doc), { trades, open } = buildTrades(doc, ev, notes);
+      const notes = journalNotes(doc);
+      // Trades are rebuilt only when something that can change them changed (DECISIONS 184).
+      if (!built || built.doc.fills !== doc.fills || built.doc.voids !== doc.voids || built.doc.stops !== doc.stops || built.doc.targets !== doc.targets || built.ev !== ev || built.k !== tradesK) built = { doc, ev, k: tradesK, ...buildTrades(doc, ev, notes) };
+      const { trades, open } = built;
       const live = new Set(liveFills(doc).map(fillKey));
       return {
         rev: String(rev), trades, notes, open, problem: null, chain: { ok: true, count: doc.testimony.length, heads: 1 },
@@ -124,7 +128,7 @@ export function demo(seed = 7): Source {
     async testify(list) {
       const at = now(), notes = journalNotes(doc), why = list.map((e) => refusal(notes, e, at)).filter(Boolean);
       if (why.length) return { ok: false, reason: why.join(' ') };
-      doc = testify(doc, list, at); rev++; return { ok: true };
+      doc = testify(doc, list, at); rev++; if (touchesTrades(list)) tradesK++; return { ok: true };
     },
     async importCsv(o, commit) {
       try {

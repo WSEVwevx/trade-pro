@@ -72,7 +72,16 @@ export function marketFacets(c: MarketContext, t: Pick<TradeCore, 'side' | 'symb
 }
 
 /** Facet rows aligned with `trades` (must be all trades of the accounts in view, so sequence facts are right). */
+/** Snapshots never change in place, so the last answer for the same trades and notes is reused. */
+const memo = new WeakMap<Trade[], { notes: Notes; rows: FacetRow[] }>();
 export function facetsOf(trades: Trade[], notes: Notes): FacetRow[] {
+  const hit = memo.get(trades);
+  if (hit && hit.notes === notes) return hit.rows;
+  const rows = facetRows(trades, notes);
+  memo.set(trades, { notes, rows });
+  return rows;
+}
+function facetRows(trades: Trade[], notes: Notes): FacetRow[] {
   const order = trades.map((_, i) => i).sort((a, b) => trades[a].entryTime - trades[b].entryTime || (trades[a].id < trades[b].id ? -1 : 1));
   const runs = new Map<string, { n: number; closed: Trade[] }>();
   const seq: { no: number; after: string; day: string }[] = new Array(trades.length);

@@ -7,7 +7,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { facetsOf, FACET_BY_KEY } from '../../shared/journal/facets';
 import { consistency, consistencyText } from '../../shared/journal/story';
-import { calibration, costOf, decisionOutcome, fees, lessons, luckSplit, mirrorCompare, sayVsDo, type MirrorComparisons } from '../../shared/mirror/mirror';
+import { calibration, costOf, decisionOutcome, fees, lessons, luckSplit, mirrorCompare, sayVsDo, withLedger, type MirrorComparisons } from '../../shared/mirror/mirror';
+import type { Notes, Trade } from '../../shared/journal/doc';
+
+/** One computation per snapshot: going back to Comparisons is instant. */
+const compared = new WeakMap<Trade[], { notes: Notes; x: MirrorComparisons }>();
+const compareOnce = (trades: Trade[], notes: Notes) => { const h = compared.get(trades); if (h && h.notes === notes) return h.x; const x = mirrorCompare(trades, facetsOf(trades, notes), []); compared.set(trades, { notes, x }); return x; };
 import type { Interval } from '../../shared/journal/metrics';
 import { href, useRoute } from '../router';
 import { useApp } from '../state';
@@ -114,12 +119,19 @@ function LuckBar({ total, luck, edge }: { total: number; luck: number; edge: { l
 
 export function Comparisons() {
   const snap = useApp((s) => s.snap)!, source = useApp((s) => s.source);
-  const rows = useMemo(() => facetsOf(snap.trades, snap.notes), [snap]);
-  const [led, setLed] = useState<string[] | null>(null);
-  const first = useMemo(() => mirrorCompare(snap.trades, rows, []), [snap.trades, rows]);
-  // Showing a comparison is making it: it goes in the ledger before it is shown.
-  useEffect(() => { let on = true; void source.ledger(first.keys).then((l) => on && setLed(l)).catch(() => on && setLed(first.keys)); return () => { on = false; }; }, [source, first]);
-  const x: MirrorComparisons | null = useMemo(() => (led ? mirrorCompare(snap.trades, rows, led) : null), [led, snap.trades, rows]);
+  const [x, setX] = useState<MirrorComparisons | null>(null);
+  // Computed after the first paint (a skeleton shows at once); showing a comparison is making it, so it goes
+  // in the ledger before it is shown, and only the correction is redone for the whole ledger.
+  useEffect(() => {
+    let on = true;
+    let t = 0;
+    const f = requestAnimationFrame(() => { t = window.setTimeout(() => {
+      if (!on) return;
+      const first = compareOnce(snap.trades, snap.notes);
+      void source.ledger(first.keys).then((l) => on && setX(withLedger(first, l))).catch(() => on && setX(first));
+    }, 0); });
+    return () => { on = false; cancelAnimationFrame(f); clearTimeout(t); };
+  }, [source, snap]);
   const facets = x ? [...new Set(x.compared.map((c) => c.facet))] : [];
   return (
     <div className="page review comparisons">

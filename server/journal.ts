@@ -10,7 +10,7 @@ import path from 'node:path';
 import type { JournalTrade, Side, Sym } from '../shared/types';
 import { groupFills, riskOf, type JFill, type TradeCore } from '../shared/journal/model';
 import { rollInfo } from '../shared/journal/spec';
-import { asKnown, buildTrades, canonical, emptyJournal, fillKey, liveFills, notesOf, primaryChecksum, settingsOf, testify, useHash, verifyChain, type Evidence, type JournalDoc, type NewEntry, type Notes, type Trade } from '../shared/journal/doc';
+import { asKnown, buildTrades, touchesTrades, canonical, emptyJournal, fillKey, liveFills, notesOf, primaryChecksum, settingsOf, testify, useHash, verifyChain, type Evidence, type JournalDoc, type NewEntry, type Notes, type Trade } from '../shared/journal/doc';
 import { loadJournal, migrateV1, readV2, type DocV2 } from '../shared/journal/migrate';
 import { BarStore, addBars, emptyBars, evidenceFrom, loadBars, parseBars, type BarsDoc } from '../shared/journal/bars';
 import { refusal } from '../shared/journal/blind';
@@ -155,7 +155,9 @@ export class JournalStore {
     if (!list.length) return;
     this.doc = testify(this.doc, list, now);
     this.chain.count = this.doc.testimony.length;
-    this.save(); this.touch();
+    this.save();
+    // Notes that cannot change a trade keep the built trades; only the notes are read again.
+    if (this.cache && !touchesTrades(list)) { const notes = journalNotes(this.doc); this.cache = { ...this.cache, notes }; this.rev++; this.env.changed(); } else this.touch();
   }
 
   /** A trade that happened, typed by hand: an entry fill and an exit fill. */

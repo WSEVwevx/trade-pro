@@ -2,13 +2,13 @@
  * MIRROR · What my own record says about me, each with n, an effect, its uncertainty and the strongest evidence
  * against it. Nothing here says why: these are associations in my trades, not causes (rule 7). Pure.
  */
-import { fit, interval95, type Interval95 } from '../evidence/stats';
+import { eBH, fit, interval95, type Interval95 } from '../evidence/stats';
 import { wilson, type Interval } from '../journal/metrics';
 import { solidR, type Notes, type Trade } from '../journal/doc';
 import { settingsOf } from '../journal/doc';
 import { gradeOf } from '../journal/story';
 import { hoursOf, type FacetRow } from '../journal/facets';
-import { explore, type Comparison, type ERow } from './explore';
+import { explore, EXPLORE_FDR, type Comparison, type ERow } from './explore';
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
@@ -141,4 +141,10 @@ export interface MirrorComparisons { compared: Comparison[]; findings: Compariso
 export function mirrorCompare(trades: Trade[], rows: FacetRow[], ledger: Iterable<string>): MirrorComparisons {
   const er = mirrorRows(trades, rows), x = explore(er, 'R', ledger, MIRROR_FACETS);
   return { compared: x.compared, findings: x.findings, ledger: x.ledger, tooFew: x.tooFew.length, keys: x.compared.map((c) => c.key) };
+}
+/** The same comparisons, corrected for a longer ledger: only the e-BH step is redone (the e-values do not change). */
+export function withLedger(x: MirrorComparisons, ledger: Iterable<string>): MirrorComparisons {
+  const m = new Set([...ledger, ...x.keys]).size, { pass } = eBH(x.compared.map((c) => c.e), EXPLORE_FDR, Math.max(1, m));
+  const compared = x.compared.map((c, i) => ({ ...c, finding: pass[i] }));
+  return { ...x, compared, findings: compared.filter((c) => c.finding), ledger: m };
 }

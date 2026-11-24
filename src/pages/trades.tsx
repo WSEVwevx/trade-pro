@@ -24,9 +24,11 @@ export function Trades() {
     (!f.setup || setupOf(t) === f.setup) && (!f.r || (f.r === 'none') === (solidR(t) === null)) &&
     (!f.reviewed || (f.reviewed === 'no') !== note(snap.notes, t.id, 'reviewed', false)) && (!f.date || t.tradingDate === f.date) &&
     (!f.from || t.entryTime >= Number(f.from)) && (!f.to || t.entryTime <= Number(f.to)) && (!claimIds || claimIds.has(t.id)) && (!f.session || t.session === f.session)), [snap, f.sym, f.side, f.outcome, f.setup, f.r, f.reviewed, f.date, f.from, f.to, claimIds, f.session, setupOf]); // eslint-disable-line react-hooks/exhaustive-deps
-  const rs = rows.map((t) => [solidR(t), t.tradingDate] as const).filter((x): x is [number, string] => x[0] !== null);
-  const fr = fit(rs.map((x) => x[0]), null, rs.map((x) => x[1]));
-  const net = rows.reduce((a, t) => a + t.net, 0);
+  const { rs, fr, net } = useMemo(() => {
+    const rs = rows.map((t) => [solidR(t), t.tradingDate] as const).filter((x): x is [number, string] => x[0] !== null);
+    return { rs, fr: fit(rs.map((x) => x[0]), null, rs.map((x) => x[1])), net: rows.reduce((a, t) => a + t.net, 0) };
+  }, [rows]);
+  const land = useMemo(() => snap.trades.filter((t) => !f.sym || t.symbol === f.sym), [snap, f.sym]);
   const active = FILTERS.filter((k) => f[k]);
   const cols: Col<Trade>[] = [
     { key: 'when', label: 'Date', width: 132, value: (t) => t.entryTime, render: (t) => <span className="cell-when"><Fingerprint t={t} size={20} /><span className="num">{dateShort(t.tradingDate)}</span></span>, text: (t) => t.tradingDate },
@@ -48,7 +50,7 @@ export function Trades() {
       <Head q="Every trade, as it was." title="Trades" right={<DensityPick view="trades" />}
         sub={<><span className="num">{rows.length}</span> of <span className="num">{snap.trades.length}</span> trades{active.length ? <> · filtered by {active.map((k) => <button key={k} className="chip" onClick={() => set(k, null)} aria-label={`Remove filter ${k}`}>{label(k, f[k])} ×</button>)}</> : null}</>} />
       <section className="sec sec-land" aria-label="R over time">
-        <RLandscape trades={snap.trades.filter((t) => !f.sym || t.symbol === f.sym)} sel={f.from && f.to ? [Number(f.from), Number(f.to)] : null}
+        <RLandscape trades={land} sel={f.from && f.to ? [Number(f.from), Number(f.to)] : null}
           onSelect={(r) => go('trades', { ...Object.fromEntries(FILTERS.map((x) => [x, q.get(x)])), from: r ? String(Math.round(r[0])) : null, to: r ? String(Math.round(r[1])) : null }, true)} />
       </section>
       <section className="sec sec-sum" aria-label="This selection">
