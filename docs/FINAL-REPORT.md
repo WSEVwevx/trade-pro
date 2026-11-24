@@ -1,6 +1,6 @@
 # Final report: Trade Pro as a trading journal
 
-Branch `journal`, local only and never pushed: 16 commits on top of `main`. Every number below comes from a file in this repository.
+Branch `journal`, local only and never pushed: 16 commits on top of `main`, counting this one. Every number below comes from a file in this repository.
 
 ## What it is now
 
