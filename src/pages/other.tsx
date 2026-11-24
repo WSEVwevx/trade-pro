@@ -1,4 +1,4 @@
-/** LETTERS (built in Phase 8), SETTINGS and the component gallery. */
+/** SETTINGS and the component gallery. */
 import { useMemo } from 'react';
 import { useApp } from '../state';
 import { token } from '../data/source';
@@ -7,15 +7,6 @@ import { Money, R } from '../ui/num';
 import { EvidenceBar, Fingerprint, Fog, SessionRibbon, YearStrip } from '../ui/viz';
 import { Table } from '../ui/table';
 import { solidR } from '../../shared/journal/doc';
-
-export function Letters() {
-  return (
-    <div className="page letters">
-      <Head q="What did I tell myself?" title="Letters" />
-      <p className="quiet measure">Weekly and monthly letters arrive here, written from the journal alone by rules or a model running on this computer. Nothing leaves it.</p>
-    </div>
-  );
-}
 
 export function Settings() {
   const s = useApp(), demo = s.source.kind === 'demo';

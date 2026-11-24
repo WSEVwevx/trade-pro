@@ -28,6 +28,7 @@ import { notifierFrom } from './ops/notify';
 import { STATUS_HEADERS, createOps, statusHtml } from './ops/observe';
 import { PushService, idOf, sanitizeSub } from './push';
 import { startWatch } from './watch';
+import { localModel, rephrase } from './coach';
 
 // Settings were renamed from KESTREL_* to TRADEPRO_*; the old names still work.
 for (const [k, v] of Object.entries(process.env)) if (k.startsWith('KESTREL_') && process.env[`TRADEPRO_${k.slice(8)}`] === undefined) process.env[`TRADEPRO_${k.slice(8)}`] = v;
@@ -228,6 +229,7 @@ async function journalRoute(url: string, req: IncomingMessage, res: ServerRespon
     }
     if (p === '/backup') return bigJson(req, res, JSON.stringify(journal.backupDoc()));
     if (p === '/ledger') return json(res, 200, { ok: true, compared: journal.compared() });
+    if (p === '/coach/model') return json(res, 200, { ok: true, model: await localModel() });
     return json(res, 404, { ok: false });
   }
   if (req.method !== 'POST') return json(res, 405, { ok: false });
@@ -270,6 +272,7 @@ async function journalRoute(url: string, req: IncomingMessage, res: ServerRespon
     const keys = Array.isArray(b.keys) ? b.keys.filter((k): k is string => typeof k === 'string' && k.length > 0 && k.length <= 200).slice(0, 5000) : [];
     return json(res, 200, { ok: true, count: journal.countComparisons(keys) });
   }
+  if (p === '/coach/rephrase') return json(res, 200, await rephrase(String(b.text ?? '').slice(0, 8000)));
   if (p === '/import/undo') { const id = String(b.id ?? '').slice(0, 80); audit.add('journal.import.undo', ipOf(req), { id }); return json(res, 200, await journal.undoImport(id)); }
   if (p === '/typed') { const m = typedTrade(b); if (typeof m === 'string') return json(res, 400, { ok: false, reason: m }); const id = journal.addTyped(m, Date.now()); await journal.flush(); return json(res, 200, { ok: true, id }); }
   if (p === '/void') { const r = journal.setVoid(String(b.id ?? '').slice(0, 200), b.off !== false, typeof b.reason === 'string' ? b.reason : ''); await journal.flush(); return json(res, 200, r); }

@@ -1,0 +1,13 @@
+{
+ "trade": "T:S0341a",
+ "shots": [
+  "ledger-letters-desk-light.png",
+  "ledger-letters-wide-light.png",
+  "ledger-letters-tab-light.png",
+  "ledger-letters-phone-light.png",
+  "ledger-letters-desk-dark.png",
+  "ledger-letters-wide-dark.png",
+  "ledger-letters-tab-dark.png",
+  "ledger-letters-phone-dark.png"
+ ]
+}

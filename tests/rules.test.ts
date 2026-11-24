@@ -44,7 +44,7 @@ describe('no orders', () => {
     const s = text('server/index.ts');
     const urls = [...s.matchAll(/(?:url === |url\.startsWith\()'(\/[^']*)'/g)].map((m) => m[1]), subs = [...s.matchAll(/\bp === '(\/[^']*)'/g)].map((m) => '/api/journal' + m[1]);
     expect([...new Set([...urls, ...subs])].sort()).toEqual([
-      '/', '/api/', '/api/admin', '/api/auth', '/api/health', '/api/journal', '/api/journal/', '/api/journal/backup', '/api/journal/bars', '/api/journal/day', '/api/journal/entries', '/api/journal/history',
+      '/', '/api/', '/api/admin', '/api/auth', '/api/health', '/api/journal', '/api/journal/', '/api/journal/backup', '/api/journal/bars', '/api/journal/coach/model', '/api/journal/coach/rephrase', '/api/journal/day', '/api/journal/entries', '/api/journal/history',
       '/api/journal/import', '/api/journal/import/undo', '/api/journal/ledger', '/api/journal/media', '/api/journal/restore', '/api/journal/trade', '/api/journal/typed', '/api/journal/void',
       '/api/login', '/api/logout', '/api/passkey', '/api/passkey/login', '/api/passkey/login/options', '/api/passkey/login/verify', '/api/passkey/register/options', '/api/passkey/register/verify', '/api/passkey/remove', '/api/password',
       '/api/push', '/api/push/remove', '/api/push/subscribe', '/api/push/test', '/api/repl/', '/api/repl/log', '/api/repl/push', '/api/repl/role', '/api/repl/state', '/api/repl/writable',

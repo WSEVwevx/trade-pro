@@ -8,7 +8,7 @@ export const SECTIONS: { key: Section; label: string; question: string; key1: st
   { key: 'trades', label: 'Trades', question: 'Every trade, as it was.', key1: 'g r' },
   { key: 'review', label: 'Review', question: 'Skill, luck, or too early to tell?', key1: 'g v' },
   { key: 'lab', label: 'Lab', question: 'What one thing do I try next?', key1: 'g l' },
-  { key: 'letters', label: 'Letters', question: 'What did I tell myself?', key1: 'g e' },
+  { key: 'letters', label: 'Letters', question: 'What did I really do, week by week?', key1: 'g e' },
 ];
 const ALL = new Set<Section>(['today', 'trades', 'review', 'lab', 'letters', 'settings', 'gallery', 'capture', 'inbox']);
 

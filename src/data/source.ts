@@ -49,6 +49,9 @@ export interface Source {
   importBars(o: { text: string; file: string; tz: string; symbol?: Sym }, commit: boolean): Promise<BarsResult>;
   /** Record comparisons about to be shown; returns every comparison ever made (the ledger), these included. */
   ledger(keys: string[]): Promise<string[]>;
+  /** The local model for rewording letters, if one runs on this computer; never in the demo. */
+  model(): Promise<string | null>;
+  rephrase(text: string): Promise<{ ok: true; text: string; model: string } | { ok: false; reason: string }>;
 }
 
 const TOKEN = 'tp.token';
@@ -80,6 +83,8 @@ export const live: Source = {
   },
   importCsv: (o, commit) => post<ImportResult>('/api/journal/import', { ...o, commit }),
   async ledger(keys) { await post('/api/journal/ledger', { keys }); return (await api<{ compared: string[] }>('/api/journal/ledger')).compared; },
+  async model() { try { return (await api<{ model: string | null }>('/api/journal/coach/model')).model; } catch { return null; } },
+  async rephrase(text) { const r = await post<{ ok: true; text: string; model: string } | { ok: false; reason: string }>('/api/journal/coach/rephrase', { text }); return r; },
   async undoImport(id) { const r = await post<{ ok: boolean; reason?: string }>('/api/journal/import/undo', { id }); return r.ok ? { ok: true } : { ok: false, reason: r.reason ?? 'Not undone.' }; },
   importBars: (o, commit) => post<BarsResult>('/api/journal/bars', { ...o, commit }),
   reconcileFile: (o) => post<ReconResult>('/api/journal/import', { ...o, reconcile: true }),
@@ -141,6 +146,8 @@ export function demo(seed = 7): Source {
     },
     async mediaUrl(id) { return urls.get(id) ?? null; },
     async ledger(keys) { for (const k of keys) compared.add(k); return [...compared]; },
+    async model() { return null; },
+    async rephrase() { return { ok: false as const, reason: 'The demo has no local model; letters are written by rules.' }; },
     async undoImport(id) { const r = undoStep(doc, id, now()); if (!r.ok) return r; doc = r.next; rev++; return { ok: true }; },
     async importBars(o, commit) {
       const { next, ...r } = barsStep(doc, bars, o.text, o, now());

@@ -552,3 +552,34 @@ textarea { width: 100%; resize: vertical; line-height: var(--lh); font-size: var
 .lab-past h3 { font-size: var(--fs-base); }
 .lab-power, .lab-from { max-width: var(--measure); }
 .sec-design select, .sec-design input[type='number'] { max-width: 12em; }
+
+/* Phase 8 · Letters and the coach */
+.ask-form { display: flex; gap: var(--s2); max-width: var(--measure); }
+.ask-form input { flex: 1; min-width: 0; }
+.ask-ex { display: flex; flex-wrap: wrap; gap: var(--s1); max-width: calc(var(--measure) * 1.3); }
+.ask-ex .btn { white-space: normal; text-align: left; border-color: var(--line); }
+.ask-a { max-width: var(--measure); margin-top: var(--s3); padding: var(--s3) var(--s4); border-left: var(--rule) solid var(--accent); background: var(--surface); display: grid; gap: var(--s2); }
+.ask-refusal, .ask-unknown, .ask-none { border-left-color: var(--ink-4); }
+.ask-calm { border-left-color: var(--fog); }
+.ask-text { font-size: var(--fs-m); }
+.lt-wrap { display: grid; grid-template-columns: 14em minmax(0, 1fr); gap: var(--s8); margin-top: var(--s6); }
+.lt-list { display: grid; gap: var(--s2); align-content: start; }
+.lt-list ol { display: grid; gap: var(--s0); margin-bottom: var(--s3); }
+.lt-list a { display: block; padding: var(--s1) var(--s2); color: var(--ink-2); text-decoration: none; border-left: var(--rule) solid transparent; font-size: var(--fs-s); }
+.lt-list a:hover { color: var(--ink); }
+.lt-list a[aria-current='page'] { color: var(--ink); border-left-color: var(--accent); }
+.lt-list a.unread { color: var(--ink); }
+.lt-list a.unread::after { content: ''; display: inline-block; width: var(--dot); height: var(--dot); margin-left: var(--s2); border-radius: 50%; background: var(--accent); vertical-align: middle; }
+.letter { max-width: var(--measure); display: grid; gap: var(--s5); }
+.lt-title { font-size: var(--fs-xl); font-weight: var(--fw-head); }
+.lt-lines { display: grid; gap: var(--s2); }
+.lt-lines li { line-height: 1.55; }
+.lt-ids { font-size: var(--fs-s); white-space: nowrap; }
+.lt-plain { white-space: pre-wrap; }
+@media (max-width: 720px) {
+  .lt-wrap { grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
+  .lt-list { grid-template-columns: minmax(0, 1fr); }
+  .lt-list ol { display: flex; gap: var(--s2); overflow-x: auto; padding-bottom: var(--s1); position: relative; }
+  .lt-list a { white-space: nowrap; border-left: 0; border-bottom: var(--rule) solid transparent; }
+  .lt-list a[aria-current='page'] { border-bottom-color: var(--accent); }
+}

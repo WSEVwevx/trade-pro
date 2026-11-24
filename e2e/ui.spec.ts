@@ -360,6 +360,27 @@ test('lab: the arm for the day, the answer with its interval, stop, then design 
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 });
 
+test('letters: ask the record, a refusal, a letter that names its trades, a reply kept', async ({ page }) => {
+  await open(page, 'letters');
+  await page.getByLabel('A question about my trades').fill('How many trades did I take on NQ last week?');
+  await page.getByRole('button', { name: 'Ask', exact: true }).click();
+  await expect(page.locator('.ask-text')).toContainText(/\d+ trades? \(NQ, last week/);
+  await page.locator('.ask-a a').click();
+  await expect(page).toHaveURL(/#\/trades\?.*ids=/);
+  await page.goBack();
+  await page.getByLabel('A question about my trades').fill('Should I buy NQ tomorrow?');
+  await page.getByRole('button', { name: 'Ask', exact: true }).click();
+  await expect(page.locator('.ask-refusal')).toContainText('not advice');
+  await expect(page.locator('.lt-title')).toContainText('The week of');
+  await expect(page.locator('.lt-lines a').first()).toBeVisible();
+  await page.locator('.lt-list a', { hasText: 'Oct 26' }).click();
+  await expect(page.locator('.lt-title')).toHaveText('The week of Oct 26');
+  await page.getByLabel('My reply').fill('Fewer trades after eleven.');
+  await page.getByRole('button', { name: 'Keep the reply' }).click();
+  await expect(page.getByText('Kept; every version is in the record.')).toBeVisible();
+  await expect(page.locator('.lt-list a[aria-current="page"]')).not.toHaveClass(/unread/);
+});
+
 for (const p of ['today', 'review', 'trades', 'gallery', 'inbox', 'capture?tab=plan']) for (const theme of ['light', 'dark'] as const) {
   test(`looks the same: ${p} ${theme}`, async ({ page }) => {
     await open(page, p, theme);
