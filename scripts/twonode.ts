@@ -36,8 +36,11 @@ import { Auth } from '../server/auth';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WORK = path.join(ROOT, '.twonode');
-const PORT = { a: 8801, b: 8802 } as const, LB = 8800, CTL = 8899;
-const REL = { aToB: 8812, bToA: 8811, lbA: 8821, lbB: 8822 };
+// Ports: 8800-8822 and 8899 by default; TRADEPRO_TWONODE_BASE=8880 moves all nine into 8880-8888.
+const BASE = Number(process.env.TRADEPRO_TWONODE_BASE) || 0;
+const PORT = BASE ? { a: BASE + 1, b: BASE + 2 } as const : { a: 8801, b: 8802 } as const, LB = BASE || 8800, CTL = BASE ? BASE + 8 : 8899;
+const REL = BASE ? { aToB: BASE + 4, bToA: BASE + 3, lbA: BASE + 5, lbB: BASE + 6 } : { aToB: 8812, bToA: 8811, lbA: 8821, lbB: 8822 };
+process.env.TRADEPRO_TWONODE_CTL = String(CTL);
 const KEY = randomBytes(24).toString('hex'), TOPIC = 'twonode' + randomBytes(10).toString('hex');
 const SMOKE = randomBytes(24).toString('hex'), PASSWORD = randomBytes(12).toString('hex');
 type Node = 'a' | 'b';

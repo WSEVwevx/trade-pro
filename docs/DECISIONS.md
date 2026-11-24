@@ -215,3 +215,11 @@
 | 186 | **"Trades to know" is also said in time** at my own pace. | Trades only. | Review 1: "1,326 trades" means nothing until it is "about 3 years". |
 | 187 | **The coach's average-R range is Review's day-clustered fit.** | Independent trades. | Review 2: one question must not get a narrower range in one screen than another. |
 | 188 | **A letter is marked read after 1.5 s open**, not on the first frame. | Mark on open. | Flicking through the list is not reading; it also kept a write out of the first frame. |
+
+## Phase 10 — Proof
+
+| # | Decision | Rejected | Why |
+| --- | --- | --- | --- |
+| 189 | **`npm run migrate` proves the migration on a fresh copy of data/**: snapshot every file with a SHA-256 manifest, restore the snapshot elsewhere and read it to the same journal, migrate through the server's own start-up code (which keeps the schema 2 file and checks it migrates to the same journal), check the file on disk reads to exactly what was migrated and that trades and net are unchanged, and restore every old backup. Passed on the copy; data/ was byte-for-byte unchanged afterwards. | Migrate in place and trust the tests. | Rule 3. |
+| 190 | **The real folder is not migrated yet** (NEEDS-ME 2): the app on `main`, which the owner runs, reads only schema 2 and could misread or overwrite a schema 3 file. `npm run migrate -- --real` does it when the owner switches. | Migrate now, as the plan said. | Data safety comes before the plan; nothing is lost by waiting, and the proof is done. |
+| 191 | **The two-node harness takes its ports from TRADEPRO_TWONODE_BASE** (8880-8888 here), so it runs inside the ports this work may use. | Run it on 8800-8899. | The working rules name 8870-8889. |

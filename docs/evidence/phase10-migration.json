@@ -1,0 +1,28 @@
+{
+  "at": "2026-11-24T00:47:22.289Z",
+  "steps": [
+    {
+      "target": "copy",
+      "from": 2,
+      "fills": 2,
+      "testimony": 0,
+      "trades": 1,
+      "snapshot": {
+        "dir": "data-snapshots\\copy-2026-11-24T00-47-21-343Z",
+        "files": 16
+      },
+      "restoreProof": "restored copy identical byte for byte and reads to the same journal",
+      "checksum": {
+        "primary": "699451a2b2e79ead",
+        "trades": 1,
+        "net": "unchanged",
+        "chain": "verified on load"
+      },
+      "backups": {
+        "restored": 6,
+        "keptSchema2": true
+      },
+      "result": "passed"
+    }
+  ]
+}
