@@ -22,7 +22,7 @@ export async function takeShared(): Promise<Incoming | null> {
 interface LaunchParams { files: { getFile(): Promise<File> }[] }
 /** Register the service worker (built app only) and listen for files opened with the app. */
 export function startPwa() {
-  if (import.meta.env.PROD && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+  if (import.meta.env.PROD && import.meta.env.VITE_SITE !== '1' && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js').catch(() => undefined);
   const lq = (window as unknown as { launchQueue?: { setConsumer(f: (p: LaunchParams) => void): void } }).launchQueue;
   lq?.setConsumer(async (p) => {
     const f = await p.files[0]?.getFile();

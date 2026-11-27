@@ -15,8 +15,12 @@ const precache = {
   },
 };
 
+const SITE = process.env.VITE_SITE === '1';
+
 export default defineConfig({
-  plugins: [react(), precache],
+  // The public demo website lives under a sub-path (GitHub Pages), so its links are relative; it has no service worker.
+  base: SITE ? './' : '/',
+  plugins: SITE ? [react()] : [react(), precache],
   server: {
     host: 'localhost',
     port: 5173,

@@ -44,7 +44,9 @@ function derive(s: Snapshot): Derived {
 }
 
 const params = () => new URLSearchParams(typeof location === 'undefined' ? '' : location.hash.split('?')[1] ?? '');
-const startDemo = () => params().has('demo') || read('tp.demo', false);
+/** The public website (`npm run build:site`) has no server: it only ever shows synthetic data. */
+const SITE = (import.meta as unknown as { env: Record<string, string | undefined> }).env.VITE_SITE === '1';
+const startDemo = () => SITE || params().has('demo') || read('tp.demo', false);
 let undoSeq = 0;
 
 export const useApp = create<S>((set, get) => ({
@@ -61,7 +63,7 @@ export const useApp = create<S>((set, get) => ({
       else set({ error: (e as Error).message || 'The journal could not be read.' });
     }
   },
-  useDemo(on) { keep('tp.demo', on); set({ source: on ? demo() : live, snap: null, d: null }); void get().load(); },
+  useDemo(on) { if (SITE) on = true; keep('tp.demo', on); set({ source: on ? demo() : live, snap: null, d: null }); void get().load(); },
   set(k, v) { keep(`tp.${k}`, v); set({ [k]: v } as Partial<S>); },
   setDensity(view, d) { const density = { ...get().density, [view]: d }; keep('tp.density', density); set({ density }); },
   offerUndo(text, run) { const id = ++undoSeq; set({ undo: { id, text, undo: () => { set({ undo: null }); run(); } } }); setTimeout(() => { if (get().undo?.id === id) set({ undo: null }); }, 8000); },

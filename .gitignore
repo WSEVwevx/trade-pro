@@ -1,6 +1,7 @@
 # Dependencies and build output
 node_modules/
 dist/
+dist-site/
 deploy-out/
 
 # Your data: journal, password hash, broker state, backups. Never commit.
